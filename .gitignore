@@ -1,0 +1,7 @@
+/target
+/frontend/node_modules
+/release
+/data
+/.rel-data
+/.test-data
+/.nopy-data

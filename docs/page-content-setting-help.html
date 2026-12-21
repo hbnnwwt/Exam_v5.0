@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>考试设置使用指南</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="./css/help-docs.css">
+</head>
+<body>
+    <button type="button" class="hamburger" aria-label="打开导航菜单" onclick="document.querySelector('.sidebar').classList.toggle('open')">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+    </button>
+
+    <div class="page-wrapper">
+        <!-- Sidebar -->
+        <nav class="sidebar">
+            <div class="sidebar-header">
+                <svg class="sidebar-logo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                </svg>
+                <div class="sidebar-header-text">
+                    <span class="sidebar-title">帮助文档中心</span>
+                    <span class="sidebar-subtitle">研究生复试流程控制系统</span>
+                </div>
+            </div>
+
+            <div class="sidebar-nav">
+                <div class="sidebar-nav-title">本页面导航</div>
+                <a href="#overview" class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>功能概述</a>
+                <a href="#layout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 13h4"/></svg>界面布局</a>
+                <a href="#step-settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>步骤设置</a>
+                <a href="#logo-settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>Logo 设置</a>
+                <a href="#preview"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>实时预览</a>
+
+                <div class="sidebar-nav-divider"></div>
+                <div class="sidebar-nav-title">其他文档</div>
+                <a href="index.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>文档中心首页</a>
+                <a href="exam-system-help.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 13h4"/></svg>考试系统</a>
+                <a href="database-editor-help.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>题库编辑器</a>
+                <a href="ai-settings-help.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4z"/><path d="M12 12v10"/><path d="M8 22h8"/></svg>AI 配置</a>
+                <a href="export-exam-help.html"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>考试导出</a>
+            </div>
+
+            <div class="sidebar-footer">
+                <a href="index.html" class="sidebar-back">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+                    返回文档中心
+                </a>
+                <p class="sidebar-version">系统版本 v3.1</p>
+            </div>
+        </nav>
+
+        <!-- Content -->
+        <main class="content">
+            <a href="index.html" class="back-top-link">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>
+                返回文档中心
+            </a>
+
+            <!-- Page Title -->
+            <div class="page-title-card">
+                <div class="page-title-icon">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="3"/>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                    </svg>
+                </div>
+                <h1>考试设置使用指南</h1>
+                <p>Exam Settings Guide · 步骤属性编辑与 Logo 管理</p>
+            </div>
+
+            <!-- 功能概述 -->
+            <div class="section-card" id="overview">
+                <div class="section-card-header">
+                    <div class="section-card-icon section-card-icon-primary">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                    </div>
+                    <h2 class="section-card-title">功能概述</h2>
+                </div>
+                <div class="section-card-body">
+                    <div class="screenshot-wrap">
+                        <img src="exam-settings-main.png" alt="考试设置页面" loading="lazy">
+                        <p class="screenshot-caption">图 1：考试设置页面 — 步骤设置与 Logo 设置</p>
+                    </div>
+
+                    <!-- 截图：左侧边栏 -->
+                    <div class="screenshot-wrap" style="margin-top:20px;">
+                        <img src="exam-settings-sidebar.png" alt="左侧边栏" loading="lazy">
+                        <p class="screenshot-caption">图 2：左侧边栏（考试步骤列表 + 系统外观入口）</p>
+                    </div>
+
+                    <div class="feature-list">
+                        <p style="margin-bottom:12px;"><strong>考试设置页面</strong>（路由 <code>/settings</code>）是系统管理员配置考试流程参数的核心入口。通过此页面，您可以自定义每个考试步骤的标题、描述、时长和类型，以及设置系统顶部的标题和 Logo 图片。</p>
+                        <ul>
+                            <li><strong>步骤属性编辑：</strong>自定义每个考试步骤的标题、描述、时间限制和步骤类型</li>
+                            <li><strong>Logo 设置：</strong>上传学校 Logo 和学院 Logo，设置系统标题</li>
+                            <li><strong>实时预览：</strong>设置后即时预览顶部栏显示效果</li>
+                            <li><strong>即时生效：</strong>保存后考试页面立即应用新设置</li>
+                        </ul>
+                    </div>
+
+                    <div class="info-box" style="margin-top:16px;">
+                        <strong>Logo 设置说明：</strong>本页面（<code>/settings</code>）通过<strong>文件上传</strong>方式设置学校 Logo 和学院 Logo，与顶部标题一同管理。
+                    </div>
+                </div>
+            </div>
+
+            <!-- 界面布局 -->
+            <div class="section-card" id="layout">
+                <div class="section-card-header">
+                    <div class="section-card-icon section-card-icon-blue">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 9h6M9 13h4"/></svg>
+                    </div>
+                    <h2 class="section-card-title">界面布局</h2>
+                </div>
+                <div class="section-card-body">
+                    <h3 class="section-heading">页面结构</h3>
+                    <table>
+                        <thead>
+                            <tr><th>区域</th><th>位置</th><th>内容说明</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td><strong>顶部导航栏</strong></td><td>页面最上方</td><td>页面标题"考试设置"、"返回考试"按钮、"帮助"按钮</td></tr>
+                            <tr><td><strong>左侧边栏</strong></td><td>左侧固定宽度</td><td>考试步骤列表、系统外观入口（Logo 设置、AI 配置）</td></tr>
+                            <tr><td><strong>右侧编辑区</strong></td><td>右侧主区域</td><td>步骤属性编辑表单 或 Logo 设置表单</td></tr>
+                            <tr><td><strong>底部版权栏</strong></td><td>页面最下方</td><td>版权信息和联系方式</td></tr>
+                        </tbody>
+                    </table>
+
+                    <h3 class="section-heading">左侧边栏</h3>
+                    <div class="step-list">
+                        <ol>
+                            <li><strong>考试步骤列表：</strong>显示 6 个考试步骤，点击步骤编号选中该步骤进行编辑</li>
+                            <li><strong>系统外观：</strong>
+                                <ul>
+                                    <li><strong>Logo 设置：</strong>点击切换到 Logo 设置面板</li>
+                                    <li><strong>AI 配置：</strong>点击跳转到 AI 配置页面（<code>/settings/ai</code>）</li>
+                                </ul>
+                            </li>
+                        </ol>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 步骤设置 -->
+            <div class="section-card" id="step-settings">
+                <div class="section-card-header">
+                    <div class="section-card-icon section-card-icon-green">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+                    </div>
+                    <h2 class="section-card-title">步骤设置</h2>
+                </div>
+                <div class="section-card-body">
+                    <h3 class="section-heading">编辑步骤属性</h3>
+
+                    <!-- 截图：步骤属性编辑表单 -->
+                    <div class="screenshot-wrap" style="margin-bottom:16px;">
+                        <img src="exam-settings-step-form.png" alt="步骤属性编辑表单" loading="lazy">
+                        <p class="screenshot-caption">图 3：步骤属性编辑表单（标题、描述、时间限制、步骤类型）</p>
+                    </div>
+
+                    <p style="margin-bottom:16px;">每个考试步骤有 4 个可编辑属性：</p>
+
+                    <table>
+                        <thead>
+                            <tr><th>属性</th><th>类型</th><th>说明</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td><strong>步骤标题</strong></td><td>文本</td><td>步骤显示名称，如"中文自我介绍"</td></tr>
+                            <tr><td><strong>步骤描述</strong></td><td>多行文本</td><td>步骤的详细说明，显示在考试页面中</td></tr>
+                            <tr><td><strong>时间限制</strong></td><td>数字（秒）</td><td>该步骤的倒计时时长，0 表示无限制</td></tr>
+                            <tr><td><strong>步骤类型</strong></td><td>下拉选择</td><td>决定该步骤的功能行为</td></tr>
+                        </tbody>
+                    </table>
+
+                    <h3 class="section-heading">步骤类型选项</h3>
+
+                    <!-- 截图：步骤类型下拉菜单 -->
+                    <div class="screenshot-wrap" style="margin-bottom:16px;">
+                        <img src="exam-settings-step-type-dropdown.png" alt="步骤类型下拉菜单" loading="lazy">
+                        <p class="screenshot-caption">图 4：步骤类型下拉菜单展开状态（显示 5 个选项）</p>
+                    </div>
+
+                    <table>
+                        <thead>
+                            <tr><th>类型值</th><th>显示名称</th><th>说明</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td><code>introduction</code></td><td>自我介绍</td><td>考生进行自我介绍（中文或英文）</td></tr>
+                            <tr><td><code>translation</code></td><td>英文翻译</td><td>抽取翻译题目，考生现场翻译</td></tr>
+                            <tr><td><code>professional</code></td><td>专业问题</td><td>按科目抽取专业问题，考生回答</td></tr>
+                            <tr><td><code>comprehensive</code></td><td>综合问答</td><td>考官自由提问，综合考察</td></tr>
+                            <tr><td><code>completion</code></td><td>考试结束</td><td>考试完成，记录保存</td></tr>
+                        </tbody>
+                    </table>
+
+                    <h3 class="section-heading">操作步骤</h3>
+                    <div class="step-list">
+                        <ol>
+                            <li>在左侧"考试步骤"列表中点击要编辑的步骤编号</li>
+                            <li>右侧编辑区显示该步骤的当前设置</li>
+                            <li>修改步骤标题、描述、时间限制或步骤类型</li>
+                            <li>时间限制输入秒数，右侧会实时显示转换为"X分Y秒"的格式</li>
+                            <li>点击"保存设置"按钮保存修改</li>
+                        </ol>
+                    </div>
+
+                    <div class="info-box" style="margin-top:16px;">
+                        <strong>提示：</strong>时间限制设置为 <code>0</code> 表示无时间限制，计时器不会倒计时。建议为每个步骤设置合理的时间限制，帮助考官控制考试节奏。
+                    </div>
+
+                    <div class="warning-box" style="margin-top:16px;">
+                        <strong>注意：</strong>修改步骤类型会影响考试页面的功能行为。例如将步骤 3 从"英文翻译"改为"自我介绍"后，该步骤将不再显示抽题按钮。请谨慎修改步骤类型。
+                    </div>
+                </div>
+            </div>
+
+            <!-- Logo 设置 -->
+            <div class="section-card" id="logo-settings">
+                <div class="section-card-header">
+                    <div class="section-card-icon section-card-icon-purple">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                    </div>
+                    <h2 class="section-card-title">Logo 设置</h2>
+                </div>
+                <div class="section-card-body">
+                    <h3 class="section-heading">进入 Logo 设置</h3>
+
+                    <!-- 截图：Logo 设置面板 -->
+                    <div class="screenshot-wrap" style="margin-bottom:16px;">
+                        <img src="exam-settings-logo-panel.png" alt="Logo设置面板" loading="lazy">
+                        <p class="screenshot-caption">图 5：Logo 设置面板（系统标题输入框 + 学校/学院 Logo 上传按钮 + 预览区域）</p>
+                    </div>
+
+                    <div class="step-list">
+                        <ol>
+                            <li>在左侧边栏"系统外观"区域点击"Logo 设置"卡片</li>
+                            <li>右侧编辑区切换到 Logo 设置面板</li>
+                        </ol>
+                    </div>
+
+                    <h3 class="section-heading">设置系统标题</h3>
+                    <div class="step-list">
+                        <ol>
+                            <li>在"系统标题"输入框中输入标题文字</li>
+                            <li>标题会显示在考试页面顶部栏中央</li>
+                            <li>建议格式："XX 大学 XX 学院研究生复试面试"</li>
+                        </ol>
+                    </div>
+
+                    <h3 class="section-heading">上传 Logo 图片</h3>
+
+                    <!-- 截图：Logo 上传成功状态 -->
+                    <div class="screenshot-wrap" style="margin-bottom:16px;">
+                        <img src="exam-settings-logo-uploaded.png" alt="Logo上传成功状态" loading="lazy">
+                        <p class="screenshot-caption">图 6：Logo 上传成功状态（显示图片预览 + 删除按钮）</p>
+                    </div>
+
+                    <div class="step-list">
+                        <ol>
+                            <li>点击"选择图片"按钮（学校 Logo 或学院 Logo）</li>
+                            <li>从本地选择图片文件（支持 JPG、PNG、GIF 等格式）</li>
+                            <li>上传成功后，图片预览会显示在按钮下方</li>
+                            <li>如需更换，点击"选择图片"重新上传即可</li>
+                            <li>如需删除，点击预览图右上角的 <strong>×</strong> 按钮</li>
+                        </ol>
+                    </div>
+
+                    <h3 class="section-heading">Logo 显示说明</h3>
+                    <table>
+                        <thead>
+                            <tr><th>Logo</th><th>显示位置</th><th>建议尺寸</th></tr>
+                        </thead>
+                        <tbody>
+                            <tr><td><strong>学校 Logo</strong></td><td>顶部栏左侧（第一个）</td><td>宽度不超过 200px，高度不超过 80px</td></tr>
+                            <tr><td><strong>学院 Logo</strong></td><td>顶部栏左侧（第二个）</td><td>宽度不超过 200px，高度不超过 80px</td></tr>
+                        </tbody>
+                    </table>
+
+                    <div class="info-box" style="margin-top:16px;">
+                        <strong>图片要求：</strong>建议使用 PNG 格式（支持透明背景），文件大小不超过 2MB。图片会自动适配顶部栏高度，建议使用横向比例的 Logo。
+                    </div>
+                </div>
+            </div>
+
+            <!-- 实时预览 -->
+            <div class="section-card" id="preview">
+                <div class="section-card-header">
+                    <div class="section-card-icon section-card-icon-orange">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                    </div>
+                    <h2 class="section-card-title">实时预览</h2>
+                </div>
+                <div class="section-card-body">
+                    <h3 class="section-heading">预览效果</h3>
+
+                    <!-- 截图：实时预览效果 -->
+                    <div class="screenshot-wrap" style="margin-bottom:16px;">
+                        <img src="exam-settings-preview.png" alt="实时预览效果" loading="lazy">
+                        <p class="screenshot-caption">图 7：Logo 设置面板底部的实时预览区域（白色背景 + Logo + 标题）</p>
+                    </div>
+
+                    <p style="margin-bottom:16px;">在 Logo 设置面板底部，有一个<strong>预览效果</strong>区域，实时显示顶部栏的最终效果：</p>
+
+                    <div class="step-list">
+                        <ul>
+                            <li><strong>Logo 排列：</strong>学校 Logo 和学院 Logo 按顺序显示在预览左侧</li>
+                            <li><strong>标题显示：</strong>系统标题显示在预览右侧</li>
+                            <li><strong>背景色：</strong>预览使用与考试页面相同的白色背景</li>
+                        </ul>
+                    </div>
+
+                    <h3 class="section-heading">保存设置</h3>
+                    <div class="step-list">
+                        <ol>
+                            <li>确认预览效果满意后，点击底部的"保存设置"按钮</li>
+                            <li>系统提示"保存成功"后，设置立即生效</li>
+                            <li>返回考试页面（<code>/</code>）即可看到更新后的效果</li>
+                        </ol>
+                    </div>
+
+                    <div class="tip-box" style="margin-top:16px;">
+                        <strong>步骤设置保存：</strong>步骤属性编辑完成后，同样需要点击"保存设置"按钮。保存成功后，考试页面会立即重新加载步骤设置，无需手动刷新。
+                    </div>
+                </div>
+            </div>
+
+            <div class="doc-footer">
+                <p>研究生复试流程控制系统 v3.1 · 北京石油化工学院</p>
+                <p style="margin-top:4px;">技术支持：<a href="mailto:wangwentong@bipt.edu.cn">wangwentong@bipt.edu.cn</a></p>
+            </div>
+        </main>
+    </div>
+
+    <script>
+    (function() {
+        const sections = document.querySelectorAll('.section-card[id]');
+        const navLinks = document.querySelectorAll('.sidebar-nav > a[href^="#"]');
+        if (!sections.length || !navLinks.length) return;
+
+        const observer = new IntersectionObserver(function(entries) {
+            entries.forEach(function(entry) {
+                if (entry.isIntersecting) {
+                    navLinks.forEach(function(link) {
+                        link.classList.toggle('active', link.getAttribute('href') === '#' + entry.target.id);
+                    });
+                }
+            });
+        }, {
+            root: null,
+            rootMargin: '-80px 0px -60% 0px',
+            threshold: 0
+        });
+
+        sections.forEach(function(section) { observer.observe(section); });
+    })();
+    </script>
+</body>
+</html>

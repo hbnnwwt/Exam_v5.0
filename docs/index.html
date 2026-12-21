@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>帮助文档中心 · 研究生复试系统</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;600;700&display=swap">
+    <style>
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+        :root {
+            --primary: #2563eb;
+            --primary-50: #eff6ff;
+            --primary-100: #dbeafe;
+            --primary-600: #2563eb;
+            --primary-700: #1d4ed8;
+            --cyan: #0891b2;
+            --cyan-50: #ecfeff;
+            --amber: #d97706;
+            --amber-50: #fffbeb;
+            --pink: #db2777;
+            --pink-50: #fdf2f8;
+            --green: #059669;
+            --green-50: #ecfdf5;
+            --zinc-50: #fafafa;
+            --zinc-100: #f4f4f5;
+            --zinc-200: #e4e4e7;
+            --zinc-300: #d4d4d8;
+            --zinc-400: #a1a1aa;
+            --zinc-500: #71717a;
+            --zinc-600: #52525b;
+            --zinc-700: #3f3f46;
+            --zinc-800: #27272a;
+            --zinc-900: #18181b;
+            --radius-sm: 6px;
+            --radius-md: 10px;
+            --radius-lg: 14px;
+            --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        html { scroll-behavior: smooth; }
+
+        body {
+            font-family: 'Noto Sans SC', 'Outfit', -apple-system, BlinkMacSystemFont, sans-serif;
+            background: var(--zinc-50);
+            color: var(--zinc-900);
+            line-height: 1.6;
+            -webkit-font-smoothing: antialiased;
+            -moz-osx-font-smoothing: grayscale;
+        }
+
+        /* Noise overlay */
+        body::after {
+            content: '';
+            position: fixed;
+            inset: 0;
+            z-index: 9999;
+            pointer-events: none;
+            opacity: 0.015;
+            background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+        }
+
+        /* Back Link */
+        .back-link {
+            position: fixed;
+            top: 20px;
+            right: 20px;
+            z-index: 100;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 5px 12px;
+            background: var(--zinc-900);
+            border: 1px solid rgba(255,255,255,0.1);
+            border-radius: 6px;
+            color: rgba(255,255,255,0.75);
+            text-decoration: none;
+            font-size: 0.75rem;
+            font-weight: 500;
+            transition: all 180ms ease;
+            letter-spacing: 0.01em;
+        }
+        .back-link:hover {
+            background: var(--zinc-800);
+            color: white;
+            border-color: rgba(255,255,255,0.2);
+            text-decoration: none;
+        }
+        .back-link:focus-visible {
+            outline: 2px solid var(--primary);
+            outline-offset: 2px;
+        }
+        .back-link svg { width: 13px; height: 13px; }
+
+        /* Hero */
+        .hero {
+            position: relative;
+            overflow: hidden;
+            background: var(--zinc-900);
+            color: white;
+            padding: 48px 24px 44px;
+        }
+        .hero::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            background:
+                radial-gradient(ellipse 80% 60% at 70% 40%, rgba(37, 99, 235, 0.25), transparent),
+                radial-gradient(ellipse 60% 50% at 20% 80%, rgba(8, 145, 178, 0.15), transparent);
+        }
+        .hero-grid {
+            position: absolute;
+            inset: 0;
+            background-image:
+                linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
+                linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+            background-size: 48px 48px;
+            mask-image: radial-gradient(ellipse 70% 70% at 50% 50%, black, transparent);
+        }
+        .hero-content {
+            max-width: 1100px;
+            margin: 0 auto;
+            position: relative;
+            z-index: 1;
+            display: grid;
+            grid-template-columns: 1fr auto;
+            gap: 32px;
+            align-items: center;
+        }
+        .hero-text { max-width: 520px; }
+        .hero-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 10px;
+            background: rgba(255,255,255,0.08);
+            border: 1px solid rgba(255,255,255,0.12);
+            border-radius: 100px;
+            font-size: 0.7rem;
+            font-weight: 500;
+            color: rgba(255,255,255,0.7);
+            margin-bottom: 14px;
+            letter-spacing: 0.02em;
+        }
+        .hero-badge-dot {
+            width: 6px;
+            height: 6px;
+            background: #34d399;
+            border-radius: 50%;
+            animation: pulse-dot 2s ease-in-out infinite;
+        }
+        @keyframes pulse-dot {
+            0%, 100% { opacity: 1; transform: scale(1); }
+            50% { opacity: 0.5; transform: scale(0.8); }
+        }
+        .hero h1 {
+            font-size: clamp(1.5rem, 3.5vw, 2rem);
+            font-weight: 700;
+            letter-spacing: -0.03em;
+            line-height: 1.15;
+            margin-bottom: 8px;
+        }
+        .hero p {
+            font-size: 0.875rem;
+            color: rgba(255,255,255,0.5);
+            max-width: 400px;
+            line-height: 1.6;
+        }
+        .hero-stats {
+            display: flex;
+            gap: 24px;
+            padding-top: 18px;
+            margin-top: 20px;
+            border-top: 1px solid rgba(255,255,255,0.08);
+        }
+        .hero-stat-value {
+            font-family: 'Outfit', sans-serif;
+            font-size: 1.25rem;
+            font-weight: 600;
+            letter-spacing: -0.02em;
+        }
+        .hero-stat-label {
+            font-size: 0.7rem;
+            color: rgba(255,255,255,0.4);
+            margin-top: 1px;
+        }
+        .hero-visual {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            opacity: 0.55;
+        }
+        .hero-visual-row {
+            display: flex;
+            gap: 6px;
+        }
+        .hero-visual-block {
+            width: 32px;
+            height: 32px;
+            border-radius: var(--radius-sm);
+            border: 1px solid rgba(255,255,255,0.08);
+            background: rgba(255,255,255,0.03);
+        }
+        .hero-visual-block.accent {
+            background: rgba(37, 99, 235, 0.2);
+            border-color: rgba(37, 99, 235, 0.3);
+        }
+
+        /* Container */
+        .container { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+
+        /* Section Headers */
+        .section-header {
+            display: flex;
+            align-items: baseline;
+            gap: 12px;
+            margin-bottom: 24px;
+            margin-top: 56px;
+            padding-bottom: 16px;
+            border-bottom: 1px solid var(--zinc-200);
+        }
+        .section-header:first-of-type { margin-top: 0; }
+        .section-header h2 {
+            font-size: 1.0625rem;
+            font-weight: 600;
+            color: var(--zinc-900);
+            letter-spacing: -0.01em;
+        }
+        .section-header p {
+            font-size: 0.8125rem;
+            color: var(--zinc-400);
+            margin-left: auto;
+        }
+        .section-tag {
+            font-family: 'Outfit', sans-serif;
+            font-size: 0.625rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            padding: 3px 8px;
+            border-radius: 4px;
+            background: var(--zinc-100);
+            color: var(--zinc-500);
+        }
+
+        /* Cards Grid */
+        .cards-section { padding-top: 40px; padding-bottom: 64px; }
+        .docs-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 16px;
+        }
+
+        /* Doc Card */
+        .doc-card {
+            position: relative;
+            background: white;
+            border-radius: var(--radius-lg);
+            border: 1px solid var(--zinc-200);
+            padding: 24px;
+            display: flex;
+            flex-direction: column;
+            cursor: pointer;
+            text-decoration: none;
+            color: inherit;
+            transition: all 250ms var(--ease-out);
+            overflow: hidden;
+        }
+        .doc-card::before {
+            content: '';
+            position: absolute;
+            inset: 0;
+            border-radius: inherit;
+            opacity: 0;
+            transition: opacity 250ms var(--ease-out);
+            background: radial-gradient(600px circle at var(--mouse-x, 50%) var(--mouse-y, 50%), rgba(37, 99, 235, 0.06), transparent 40%);
+            pointer-events: none;
+        }
+        .doc-card:hover { border-color: var(--zinc-300); transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.06); }
+        .doc-card:hover::before { opacity: 1; }
+        .doc-card:active { transform: translateY(0) scale(0.995); }
+
+        .card-top { display: flex; align-items: flex-start; gap: 14px; margin-bottom: 16px; }
+        .card-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: var(--radius-md);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .card-icon svg { width: 20px; height: 20px; color: white; }
+        .card-icon.exam    { background: var(--primary-600); }
+        .card-icon.editor  { background: var(--amber); }
+        .card-icon.export  { background: var(--cyan); }
+        .card-icon.header  { background: var(--pink); }
+        .card-icon.content { background: var(--green); }
+        .card-icon.ai      { background: var(--cyan); }
+
+        .card-title-wrap { flex: 1; min-width: 0; }
+        .card-title { font-size: 0.9375rem; font-weight: 600; color: var(--zinc-900); margin-bottom: 3px; line-height: 1.35; letter-spacing: -0.01em; }
+        .card-subtitle { font-size: 0.75rem; color: var(--zinc-400); line-height: 1.4; }
+
+        .card-desc { font-size: 0.8125rem; color: var(--zinc-500); line-height: 1.6; margin-bottom: 20px; flex-grow: 1; }
+
+        .card-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 18px; }
+        .card-tag {
+            font-size: 0.6875rem;
+            font-weight: 500;
+            padding: 3px 8px;
+            border-radius: 4px;
+            background: var(--zinc-100);
+            color: var(--zinc-500);
+            transition: all 150ms ease;
+        }
+        .doc-card:hover .card-tag { background: var(--zinc-50); color: var(--zinc-600); }
+
+        .card-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding-top: 16px;
+            border-top: 1px solid var(--zinc-100);
+        }
+        .card-link {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 0.8125rem;
+            font-weight: 500;
+            color: var(--primary-600);
+            text-decoration: none;
+            transition: gap 200ms var(--ease-out);
+        }
+        .card-link:hover { gap: 6px; }
+        .card-link svg { width: 14px; height: 14px; }
+        .card-arrow {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 28px;
+            height: 28px;
+            border-radius: 50%;
+            background: var(--zinc-100);
+            color: var(--zinc-400);
+            transition: all 200ms var(--ease-out);
+        }
+        .doc-card:hover .card-arrow { background: var(--primary-50); color: var(--primary-600); }
+        .card-arrow svg { width: 14px; height: 14px; }
+
+        /* System Info */
+        .system-info {
+            border-top: 1px solid var(--zinc-200);
+            padding: 32px 0 48px;
+        }
+        .info-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; }
+        .info-item-label { font-size: 0.6875rem; font-weight: 500; color: var(--zinc-400); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 4px; }
+        .info-item-value { font-family: 'Outfit', sans-serif; font-size: 0.9375rem; font-weight: 600; color: var(--zinc-800); }
+        .info-item-value a { color: var(--primary-600); text-decoration: none; }
+        .info-item-value a:hover { text-decoration: underline; }
+        .footer-credit { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: center; font-size: 0.75rem; color: var(--zinc-400); margin-top: 24px; padding-top: 20px; border-top: 1px solid var(--zinc-100); }
+        .footer-credit strong { color: var(--zinc-500); font-weight: 500; }
+        .footer-credit a { color: var(--primary-600); text-decoration: none; }
+        .footer-credit a:hover { text-decoration: underline; }
+
+        /* Stagger animation */
+        .stagger-in {
+            opacity: 0;
+            transform: translateY(12px);
+            animation: stagger-in 400ms var(--ease-out) forwards;
+        }
+        @keyframes stagger-in {
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Focus-visible for keyboard nav */
+        .doc-card:focus-visible {
+            outline: 2px solid var(--primary-600);
+            outline-offset: 2px;
+        }
+
+        /* Reduced motion */
+        @media (prefers-reduced-motion: reduce) {
+            .stagger-in { animation: none; opacity: 1; transform: none; }
+            .doc-card { transition: none; }
+            .hero-badge-dot { animation: none; }
+        }
+
+        /* Responsive */
+        @media (max-width: 768px) {
+            .hero { padding: 36px 16px 32px; }
+            .hero-content { grid-template-columns: 1fr; gap: 0; }
+            .hero-visual { display: none; }
+            .hero-stats { gap: 20px; }
+            .hero-stat-value { font-size: 1.125rem; }
+            .cards-section { padding-top: 28px; padding-bottom: 40px; }
+            .docs-grid { grid-template-columns: 1fr; gap: 12px; }
+            .back-link { top: 12px; right: 12px; left: auto; padding: 5px 10px; }
+            .section-header { margin-top: 40px; }
+            .info-grid { grid-template-columns: 1fr 1fr; gap: 16px; }
+        }
+        @media (max-width: 480px) {
+            .info-grid { grid-template-columns: 1fr; gap: 12px; }
+            .hero-stats { flex-direction: column; gap: 12px; }
+        }
+    </style>
+</head>
+<body>
+    <a href=".." class="back-link" aria-label="返回主系统">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>
+            <polyline points="9 22 9 12 15 12 15 22"/>
+        </svg>
+        返回主系统
+    </a>
+
+    <!-- Hero -->
+    <section class="hero">
+        <div class="hero-grid"></div>
+        <div class="hero-content">
+            <div class="hero-text">
+                <div class="hero-badge">
+                    <span class="hero-badge-dot"></span>
+                    文档版本 v1.3
+                </div>
+                <h1>帮助文档中心</h1>
+                <p>研究生复试流程控制系统完整使用指南，涵盖考试流程、题库管理、系统设置与 AI 智能出题。</p>
+                <div class="hero-stats">
+                    <div>
+                        <div class="hero-stat-value">6</div>
+                        <div class="hero-stat-label">篇详细文档</div>
+                    </div>
+                    <div>
+                        <div class="hero-stat-value">3</div>
+                        <div class="hero-stat-label">功能模块</div>
+                    </div>
+                    <div>
+                        <div class="hero-stat-value">v3.1</div>
+                        <div class="hero-stat-label">系统版本</div>
+                    </div>
+                </div>
+            </div>
+            <div class="hero-visual" aria-hidden="true">
+                <div class="hero-visual-row">
+                    <div class="hero-visual-block accent"></div>
+                    <div class="hero-visual-block"></div>
+                    <div class="hero-visual-block"></div>
+                </div>
+                <div class="hero-visual-row">
+                    <div class="hero-visual-block"></div>
+                    <div class="hero-visual-block accent"></div>
+                </div>
+                <div class="hero-visual-row">
+                    <div class="hero-visual-block"></div>
+                    <div class="hero-visual-block"></div>
+                    <div class="hero-visual-block"></div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <!-- Cards -->
+    <section class="cards-section">
+        <div class="container">
+
+            <!-- 核心功能 -->
+            <div class="section-header">
+                <span class="section-tag">01</span>
+                <h2>核心功能</h2>
+                <p>考试流程与题库管理</p>
+            </div>
+
+            <div class="docs-grid">
+                <a class="doc-card stagger-in" href="exam-system-help.html" style="animation-delay: 80ms">
+                    <div class="card-top">
+                        <div class="card-icon exam">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <rect x="3" y="3" width="18" height="18" rx="2"/>
+                                <path d="M9 9h6M9 13h4"/>
+                            </svg>
+                        </div>
+                        <div class="card-title-wrap">
+                            <h2 class="card-title">考试系统使用指南</h2>
+                            <p class="card-subtitle">Exam System Guide</p>
+                        </div>
+                    </div>
+                    <p class="card-desc">考试系统流程控制界面详解，涵盖六步考试流程、左侧流程面板和右侧控制面板操作说明。</p>
+                    <div class="card-tags">
+                        <span class="card-tag">流程控制</span>
+                        <span class="card-tag">计时管理</span>
+                        <span class="card-tag">界面布局</span>
+                        <span class="card-tag">步骤切换</span>
+                    </div>
+                    <div class="card-footer">
+                        <span class="card-link">
+                            查看文档
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+                        </span>
+                        <span class="card-arrow">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7v10"/></svg>
+                        </span>
+                    </div>
+                </a>
+
+                <a class="doc-card stagger-in" href="database-editor-help.html" style="animation-delay: 160ms">
+                    <div class="card-top">
+                        <div class="card-icon editor">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <ellipse cx="12" cy="5" rx="9" ry="3"/>
+                                <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/>
+                                <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/>
+                            </svg>
+                        </div>
+                        <div class="card-title-wrap">
+                            <h2 class="card-title">题库编辑器使用指南</h2>
+                            <p class="card-subtitle">Question Bank Editor</p>
+                        </div>
+                    </div>
+                    <p class="card-desc">题库管理完整指南，包括翻译题、专业题、科目管理和批量操作。</p>
+                    <div class="card-tags">
+                        <span class="card-tag">题目管理</span>
+                        <span class="card-tag">批量导入</span>
+                        <span class="card-tag">AI 添加</span>
+                        <span class="card-tag">科目</span>
+                    </div>
+                    <div class="card-footer">
+                        <span class="card-link">
+                            查看文档
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+                        </span>
+                        <span class="card-arrow">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7v10"/></svg>
+                        </span>
+                    </div>
+                </a>
+
+                <a class="doc-card stagger-in" href="export-exam-help.html" style="animation-delay: 240ms">
+                    <div class="card-top">
+                        <div class="card-icon export">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                                <polyline points="7 10 12 15 17 10"/>
+                                <line x1="12" y1="15" x2="12" y2="3"/>
+                            </svg>
+                        </div>
+                        <div class="card-title-wrap">
+                            <h2 class="card-title">考试导出使用指南</h2>
+                            <p class="card-subtitle">Export & Report</p>
+                        </div>
+                    </div>
+                    <p class="card-desc">考试记录导出完整指南，包括统计分析、记录预览和多格式导出。</p>
+                    <div class="card-tags">
+                        <span class="card-tag">统计分析</span>
+                        <span class="card-tag">HTML 导出</span>
+                        <span class="card-tag">PDF</span>
+                        <span class="card-tag">归档</span>
+                    </div>
+                    <div class="card-footer">
+                        <span class="card-link">
+                            查看文档
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+                        </span>
+                        <span class="card-arrow">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7v10"/></svg>
+                        </span>
+                    </div>
+                </a>
+            </div>
+
+            <!-- 系统设置 -->
+            <div class="section-header">
+                <span class="section-tag">02</span>
+                <h2>系统设置</h2>
+                <p>外观与内容定制</p>
+            </div>
+
+            <div class="docs-grid">
+                <a class="doc-card stagger-in" href="page-content-setting-help.html" style="animation-delay: 400ms">
+                    <div class="card-top">
+                        <div class="card-icon content">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/>
+                                <polyline points="14 2 14 8 20 8"/>
+                                <line x1="16" y1="13" x2="8" y2="13"/>
+                                <line x1="16" y1="17" x2="8" y2="17"/>
+                                <line x1="10" y1="9" x2="8" y2="9"/>
+                            </svg>
+                        </div>
+                        <div class="card-title-wrap">
+                            <h2 class="card-title">步骤内容设置指南</h2>
+                            <p class="card-subtitle">Step Content Guide</p>
+                        </div>
+                    </div>
+                    <p class="card-desc">管理每个考试步骤的指导内容，为考生和考官提供清晰的操作指引。</p>
+                    <div class="card-tags">
+                        <span class="card-tag">内容管理</span>
+                        <span class="card-tag">多内容块</span>
+                        <span class="card-tag">状态控制</span>
+                    </div>
+                    <div class="card-footer">
+                        <span class="card-link">
+                            查看文档
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+                        </span>
+                        <span class="card-arrow">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7v10"/></svg>
+                        </span>
+                    </div>
+                </a>
+            </div>
+
+            <!-- AI 智能 -->
+            <div class="section-header">
+                <span class="section-tag">03</span>
+                <h2>AI 智能</h2>
+                <p>多平台接入与智能出题</p>
+            </div>
+
+            <div class="docs-grid">
+                <a class="doc-card stagger-in" href="ai-settings-help.html" style="animation-delay: 480ms">
+                    <div class="card-top">
+                        <div class="card-icon ai">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                <path d="M12 2a4 4 0 0 1 4 4v2a4 4 0 0 1-8 0V6a4 4 0 0 1 4-4z"/>
+                                <path d="M12 12v10"/>
+                                <path d="M8 22h8"/>
+                                <circle cx="12" cy="6" r="1"/>
+                            </svg>
+                        </div>
+                        <div class="card-title-wrap">
+                            <h2 class="card-title">AI 配置详细指南</h2>
+                            <p class="card-subtitle">AI Provider Configuration</p>
+                        </div>
+                    </div>
+                    <p class="card-desc">6 大 AI 平台完整申请教程，含 API Key 获取、充值说明与系统配置步骤。</p>
+                    <div class="card-tags">
+                        <span class="card-tag">OpenAI</span>
+                        <span class="card-tag">Claude</span>
+                        <span class="card-tag">Gemini</span>
+                        <span class="card-tag">MiniMax</span>
+                        <span class="card-tag">ModelScope</span>
+                        <span class="card-tag">硅基流动</span>
+                    </div>
+                    <div class="card-footer">
+                        <span class="card-link">
+                            查看文档
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+                        </span>
+                        <span class="card-arrow">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 17L17 7M17 7H7M17 7v10"/></svg>
+                        </span>
+                    </div>
+                </a>
+            </div>
+
+        </div>
+    </section>
+
+    <!-- System Info -->
+    <section class="container">
+        <div class="system-info">
+            <div class="info-grid">
+                <div class="info-item">
+                    <div class="info-item-label">系统版本</div>
+                    <div class="info-item-value">v3.1</div>
+                </div>
+                <div class="info-item">
+                    <div class="info-item-label">文档版本</div>
+                    <div class="info-item-value">v1.2</div>
+                </div>
+                <div class="info-item">
+                    <div class="info-item-label">最后更新</div>
+                    <div class="info-item-value">2026年4月3日</div>
+                </div>
+                <div class="info-item">
+                    <div class="info-item-label">技术支持</div>
+                    <div class="info-item-value"><a href="mailto:wangwentong@bipt.edu.cn">wangwentong@bipt.edu.cn</a></div>
+                </div>
+            </div>
+            <div class="footer-credit">
+                <span><strong>版权所有：</strong>北京石油化工学院 &copy; 2026</span>
+                <span><strong>系统开发：</strong>王文通</span>
+                <span><strong>联系方式：</strong><a href="mailto:wangwentong@bipt.edu.cn">wangwentong@bipt.edu.cn</a></span>
+            </div>
+        </div>
+    </section>
+
+    <script>
+        // Spotlight effect on cards
+        document.querySelectorAll('.doc-card').forEach(card => {
+            card.addEventListener('mousemove', e => {
+                const rect = card.getBoundingClientRect();
+                card.style.setProperty('--mouse-x', (e.clientX - rect.left) + 'px');
+                card.style.setProperty('--mouse-y', (e.clientY - rect.top) + 'px');
+            });
+        });
+    </script>
+</body>
+</html>

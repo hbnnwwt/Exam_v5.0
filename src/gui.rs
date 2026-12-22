@@ -176,8 +176,7 @@ const PWD_IDS: &[i32] = &[
 const ID_UPD_TITLE: i32 = 4001;
 const ID_UPD_CURRENT: i32 = 4002;
 const ID_UPD_STATUS: i32 = 4003;
-const ID_UPD_DETAIL: i32 = 4004;
-const ID_UPD_NOTES: i32 = 4005;
+const ID_UPD_INFO: i32 = 4004;
 const ID_UPD_INSTALL: i32 = 4006;
 const ID_UPD_MANUAL: i32 = 4007;
 const ID_UPD_CHECK: i32 = 4008;
@@ -186,8 +185,7 @@ const UPDATE_IDS: &[i32] = &[
     ID_UPD_TITLE,
     ID_UPD_CURRENT,
     ID_UPD_STATUS,
-    ID_UPD_DETAIL,
-    ID_UPD_NOTES,
+    ID_UPD_INFO,
     ID_UPD_INSTALL,
     ID_UPD_MANUAL,
     ID_UPD_CHECK,
@@ -196,7 +194,7 @@ const UPDATE_IDS: &[i32] = &[
 
 /// 后台更新线程投递给 UI 线程的事件
 enum UiEvent {
-    /// 检查更新完成（Ok=得到结果，Err=本地线程/运行时创建失败；第二项 true 表示由登录后的自动检查触发）
+    /// 检查更新完成（Ok=得到结果，Err=本地线程/运行时创建失败；第二项 true 表示由启动时的自动检查触发）
     CheckDone(Result<CheckOutcome, String>, bool),
     /// 下载阶段的进度文字（下载完成、开始安装等）
     InstallProgress(String),
@@ -230,6 +228,8 @@ struct GuiState {
     init_mode: bool,
     cred_user: Option<String>,
     server: Option<ServerInfo>,
+    /// 是否已通过管理员登录（决定更新页「返回」回到主页还是登录页）
+    logged_in: bool,
     /// 正在后台检查更新
     checking: bool,
     /// 正在后台下载/安装更新
@@ -673,25 +673,25 @@ unsafe fn build_ui(st: *mut GuiState) {
     ui.make_button(ID_PWD_BACK, "返回", 402, 308, 118, 38, false, body);
 
     // ---------- 检查更新页 ----------
-    ui.make_static(ID_UPD_TITLE, "检查更新", 40, 24, 480, 34, title, SS_CENTERIMAGE | SS_NOPREFIX, Some(COLOR_TEXT));
+    ui.make_static(ID_UPD_TITLE, "检查更新", 40, 22, 480, 34, title, SS_CENTERIMAGE | SS_NOPREFIX, Some(COLOR_TEXT));
     let cur_text = format!(
         "当前版本：v{}（Rust 轻量版） · 完全离线可用",
         env!("CARGO_PKG_VERSION")
     );
-    ui.make_static(ID_UPD_CURRENT, &cur_text, 40, 60, 480, 22, body, SS_NOPREFIX, Some(COLOR_GRAY));
+    ui.make_static(ID_UPD_CURRENT, &cur_text, 40, 58, 480, 22, body, SS_NOPREFIX, Some(COLOR_GRAY));
     ui.make_static(
         ID_UPD_STATUS,
-        "点击「检查更新」查询是否有新版本。\n登录后会自动检查一次（每 24 小时最多一次）；发现新版本时会弹窗询问，\n更新只在手动确认后下载安装，不会后台自动升级，也不会自动重启。",
+        "点击「重新检查更新」可随时查询是否有新版本。\n启动时（登录前）会自动检查一次，每 24 小时最多一次；\n发现新版本会弹窗询问，确认后才会下载安装，不会自动重启。",
         40,
-        86,
+        84,
         480,
-        86,
+        80,
         body,
         SS_NOPREFIX,
         Some(COLOR_GRAY),
     );
-    ui.make_static(ID_UPD_DETAIL, "", 40, 176, 480, 60, small, SS_NOPREFIX, Some(COLOR_TEXT));
-    ui.make_notes_edit(ID_UPD_NOTES, 40, 238, 480, 70);
+    ui.make_notes_edit(ID_UPD_INFO, 40, 152, 480, 156);
+    // 更新详情与更新说明统一放在只读多行框内（自带滚动条，文字换行不会与按钮重叠）
     ui.make_button(ID_UPD_INSTALL, "下载并安装此更新", 40, 316, 220, 38, true, body);
     ui.make_button(ID_UPD_MANUAL, "前往 GitHub 手动下载", 272, 316, 248, 38, false, body);
     ui.make_button(ID_UPD_CHECK, "重新检查更新", 40, 362, 150, 36, false, body);
@@ -786,6 +786,7 @@ unsafe fn on_login(st: *mut GuiState) {
     };
     set_text(hwnd, ID_HOME_URL, &url);
     set_text(hwnd, ID_HOME_DATA, &dir_text);
+    (*st).logged_in = true;
     apply_page(st, Page::Home);
     focus_ctrl(hwnd, ID_HOME_OPEN);
 
@@ -804,9 +805,6 @@ unsafe fn on_login(st: *mut GuiState) {
             true,
         ),
     }
-
-    // 登录进入主页后，按节流规则在后台自动检查一次更新（不阻塞、不打扰；发现新版本才弹窗询问）
-    maybe_auto_check(st);
 }
 
 unsafe fn on_open_web(st: *mut GuiState) {
@@ -853,7 +851,33 @@ unsafe fn post_event(hwnd: HWND, ev: UiEvent) {
     }
 }
 
-/// 根据当前状态刷新「检查更新」页：状态文字、版本详情、更新说明与按钮可用性
+/// 组装更新详情文本（版本、发布时间、安装包大小、SHA-256 与更新说明），显示在下方的只读多行框中
+fn build_info_text(o: &CheckOutcome) -> String {
+    let date: String = o.published_at.chars().take(10).collect();
+    let source_note = if o.source == "mirror" { "（经国内镜像获取）" } else { "" };
+    let mut s = String::new();
+    s.push_str(&format!("最新版本：v{}（{}）\r\n", o.latest, o.tag));
+    s.push_str(&format!(
+        "发布时间：{}{}\r\n",
+        if date.is_empty() { "未知" } else { &date },
+        source_note
+    ));
+    s.push_str(&format!("安装包：ExamSystem.exe，大小 {}\r\n", fmt_size(o.asset_size)));
+    if !o.sha256.is_empty() {
+        s.push_str(&format!("SHA-256：{}\r\n", o.sha256));
+    }
+    s.push_str("\r\n更新说明：\r\n");
+    let notes = o.notes.trim();
+    if notes.is_empty() {
+        s.push_str("（本次发布未提供更新说明）\r\n");
+    } else {
+        s.push_str(&notes.replace("\r\n", "\n").replace('\n', "\r\n"));
+        s.push_str("\r\n");
+    }
+    s
+}
+
+/// 根据当前状态刷新「检查更新」页：状态文字、更新详情框与按钮可用性
 unsafe fn refresh_update_ui(st: *mut GuiState) {
     let hwnd = (*st).ui.hwnd;
     let installed = (*st).installed;
@@ -865,6 +889,7 @@ unsafe fn refresh_update_ui(st: *mut GuiState) {
     let mut has_update = false;
     let mut show_info = false;
     let mut can_manual = false;
+    let mut info_text = String::new();
 
     if installed {
         set_label_color(
@@ -873,8 +898,6 @@ unsafe fn refresh_update_ui(st: *mut GuiState) {
             "新版本已安装完成。请手动关闭本窗口（或在主页点击「退出软件」），然后重新打开软件即可生效。",
             COLOR_OK,
         );
-        set_text(hwnd, ID_UPD_DETAIL, "");
-        set_text(hwnd, ID_UPD_NOTES, "");
     } else if let Some(err) = (*st).update_err.clone() {
         set_label_color(
             st,
@@ -886,6 +909,8 @@ unsafe fn refresh_update_ui(st: *mut GuiState) {
             if o.available && o.has_update {
                 has_update = true;
                 can_manual = !o.html_url.is_empty();
+                info_text = build_info_text(o);
+                show_info = true;
             }
         }
     } else if let Some(o) = (*st).outcome.clone() {
@@ -893,6 +918,7 @@ unsafe fn refresh_update_ui(st: *mut GuiState) {
             if o.has_update {
                 has_update = true;
                 can_manual = !o.html_url.is_empty();
+                info_text = build_info_text(&o);
                 if !busy {
                     show_info = true;
                     set_label_color(
@@ -901,22 +927,6 @@ unsafe fn refresh_update_ui(st: *mut GuiState) {
                         &format!("发现新版本：v{}（当前版本 v{}）", o.latest, o.current),
                         COLOR_ACCENT,
                     );
-                    let date: String = o.published_at.chars().take(10).collect();
-                    let sha_short: String = o.sha256.chars().take(24).collect();
-                    let source_note = if o.source == "mirror" { "，经国内镜像获取" } else { "" };
-                    let detail = format!(
-                        "最新版本：v{}（{}）  发布时间：{}{}\n安装包：ExamSystem.exe，大小 {}\nSHA-256：{}…",
-                        o.latest,
-                        o.tag,
-                        date,
-                        source_note,
-                        fmt_size(o.asset_size),
-                        sha_short
-                    );
-                    set_text(hwnd, ID_UPD_DETAIL, &detail);
-                    // 多行文本框需要 CRLF 换行
-                    let notes_crlf = o.notes.replace("\r\n", "\n").replace('\n', "\r\n");
-                    set_text(hwnd, ID_UPD_NOTES, &notes_crlf);
                 }
             } else if !busy {
                 set_label_color(
@@ -925,18 +935,21 @@ unsafe fn refresh_update_ui(st: *mut GuiState) {
                     &format!("已是最新版本（当前 v{}，更新源最新 v{}），无需更新。", o.current, o.latest),
                     COLOR_OK,
                 );
-                set_text(hwnd, ID_UPD_DETAIL, "");
-                set_text(hwnd, ID_UPD_NOTES, "");
             }
         } else if !busy {
-            set_label_color(st, ID_UPD_STATUS, &format!("检查不可用：{}", o.reason), COLOR_ERR);
-            set_text(hwnd, ID_UPD_DETAIL, "");
-            set_text(hwnd, ID_UPD_NOTES, "");
+            set_label_color(
+                st,
+                ID_UPD_STATUS,
+                "检查不可用：当前无法连接更新源。\n可能离线、被网络限制或更新源暂不可用；不影响离线使用其它功能，\n网络恢复后可点击「重新检查更新」。",
+                COLOR_ERR,
+            );
         }
     }
 
-    set_visible(hwnd, ID_UPD_DETAIL, show_info && (*st).page == Page::Update);
-    set_visible(hwnd, ID_UPD_NOTES, show_info && (*st).page == Page::Update);
+    let on_page = (*st).page == Page::Update;
+    let show = show_info && on_page;
+    set_text(hwnd, ID_UPD_INFO, if show { &info_text } else { "" });
+    set_visible(hwnd, ID_UPD_INFO, show);
 
     set_enabled(hwnd, ID_UPD_CHECK, !busy && !installed);
     set_enabled(hwnd, ID_UPD_BACK, !installing);
@@ -944,7 +957,7 @@ unsafe fn refresh_update_ui(st: *mut GuiState) {
     set_enabled(hwnd, ID_UPD_MANUAL, can_manual && !installed);
 }
 
-/// 触发一次后台检查更新（手动点击或登录后的自动检查调用；失败不影响其它功能）
+/// 触发一次后台检查更新（启动时的自动检查或用户手动点击调用；失败不影响其它功能）
 unsafe fn start_check(st: *mut GuiState, is_auto: bool) {
     if (*st).checking || (*st).installing || (*st).installed {
         return;
@@ -967,10 +980,10 @@ unsafe fn start_check(st: *mut GuiState, is_auto: bool) {
     });
 }
 
-/// 登录成功后按节流规则自动检查一次更新：
+/// 启动时（打开登录窗口、登录之前）按节流规则自动检查一次更新：
 /// - 每 24 小时最多一次（记录在数据目录 update_state.json，手动检查不受限制）
 /// - 后台线程静默执行，不阻塞界面；离线或更新源不可达时不弹窗、不打扰
-/// - 只有发现新版本时才弹窗询问是否更新
+/// - 只有发现新版本时才弹窗询问用户是否现在下载并安装
 unsafe fn maybe_auto_check(st: *mut GuiState) {
     if (*st).checking || (*st).installing || (*st).installed || (*st).outcome.is_some() {
         return;
@@ -1006,12 +1019,12 @@ unsafe fn on_install_click(st: *mut GuiState) {
     begin_install(st, &o);
 }
 
-/// 登录后自动检查发现新版本时弹窗询问是否更新（仅用户选择「是」才下载安装）
+/// 启动时自动检查发现新版本时弹窗询问是否更新（仅用户选择「是」才下载安装）
 unsafe fn show_update_prompt(st: *mut GuiState, o: &CheckOutcome) {
     let hwnd = (*st).ui.hwnd;
     let date: String = o.published_at.chars().take(10).collect();
     let msg = format!(
-        "发现新版本 v{}（当前版本 v{}）\n\n发布时间：{}\n更新包大小：{}\n\n是否现在下载并安装？\n\n• 下载完成后会自动校验文件大小与 SHA-256\n• 安装完成后不会自动重启，需要你手动关闭并重新打开软件\n• 选择「否」不影响使用，之后可随时点击「检查更新」安装",
+        "发现新版本 v{}（当前版本 v{}）\n\n发布时间：{}\n更新包大小：{}\n\n是否现在下载并安装更新？\n\n• 下载完成后会自动校验文件大小与 SHA-256\n• 安装完成后不会自动重启，需要你手动关闭并重新打开软件\n• 选择「否」不影响使用，之后可随时在主页点击「检查更新」安装",
         o.latest,
         o.current,
         if date.is_empty() { "未知" } else { &date },
@@ -1024,8 +1037,8 @@ unsafe fn show_update_prompt(st: *mut GuiState, o: &CheckOutcome) {
         apply_page(st, Page::Update);
         begin_install(st, o);
         focus_ctrl(hwnd, ID_UPD_BACK);
-    } else {
-        // 用户暂不更新：停留主页，仅留一条不打扰的提示
+    } else if (*st).page == Page::Home {
+        // 用户暂不更新：停留主页，仅留一条不打扰的提示（登录页上则不打扰，登录后可在更新页查看）
         set_label_color(
             st,
             ID_HOME_MSG,
@@ -1119,7 +1132,8 @@ unsafe fn on_update_event(st: *mut GuiState, ev: UiEvent) {
                     reason: e,
                 },
             };
-            let prompt = is_auto && outcome.available && outcome.has_update && !(*st).installed && (*st).page == Page::Home;
+            let can_prompt = (*st).page == Page::Login || (*st).page == Page::Home;
+            let prompt = is_auto && outcome.available && outcome.has_update && !(*st).installed && can_prompt;
             (*st).outcome = Some(outcome);
             refresh_update_ui(st);
             if prompt {
@@ -1190,8 +1204,18 @@ unsafe fn on_command(st: *mut GuiState, id: i32) {
         ID_UPD_INSTALL => on_install_click(st),
         ID_UPD_MANUAL => on_manual_download(st),
         ID_UPD_BACK => {
-            apply_page(st, Page::Home);
-            focus_ctrl(hwnd, ID_HOME_OPEN);
+            if (*st).logged_in {
+                apply_page(st, Page::Home);
+                focus_ctrl(hwnd, ID_HOME_OPEN);
+            } else {
+                // 登录前（启动自动检查弹窗选择「是」后进入更新页）返回登录页
+                apply_page(st, Page::Login);
+                if (*st).init_mode {
+                    focus_select(hwnd, ID_LOGIN_USER);
+                } else {
+                    focus_select(hwnd, ID_LOGIN_PWD);
+                }
+            }
         }
         _ => {}
     }
@@ -1322,6 +1346,7 @@ pub fn run(base_port: u16, data_dir_arg: Option<PathBuf>) {
             init_mode,
             cred_user,
             server: None,
+            logged_in: false,
             checking: false,
             installing: false,
             installed: false,
@@ -1392,6 +1417,10 @@ pub fn run(base_port: u16, data_dir_arg: Option<PathBuf>) {
         } else {
             focus_select(hwnd, ID_LOGIN_PWD);
         }
+
+        // 登录之前：打开登录窗口后，按节流规则在后台自动检查一次更新
+        // （不阻塞登录；发现新版本会弹窗询问是否更新；离线/更新源不可达时静默跳过）
+        maybe_auto_check(st);
 
         // 消息循环：IsDialogMessageW 提供 Tab 切换焦点、回车触发默认按钮
         let mut msg: MSG = std::mem::zeroed();

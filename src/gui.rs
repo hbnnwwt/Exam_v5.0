@@ -2,10 +2,12 @@
 //!
 //! 结构：
 //! - 一个固定尺寸的主窗口，内部按「页面」切换显示控件：`Login`（登录 / 首次设置密码）、
-//!   `Home`（服务状态与常用操作）、`ChangePwd`（修改管理密码）。
-//! - 每个页面的控件 ID 统一登记在 `LOGIN_IDS` / `HOME_IDS` / `PWD_IDS` 中，
+//!   `Home`（服务状态与常用操作）、`ChangePwd`（修改管理密码）、`Update`（检查更新 / 手动安装更新）。
+//! - 每个页面的控件 ID 统一登记在 `LOGIN_IDS` / `HOME_IDS` / `PWD_IDS` / `UPDATE_IDS` 中，
 //!   新增页面只需：定义一组 ID → 在 `build_ui` 里创建控件 → 加进页面列表 → 在 `on_command` 处理按钮。
 //! - 登录成功后才会在后台线程启动本地 Web 服务（见 `server::spawn_background`）。
+//! - 检查更新 / 下载更新在后台线程执行，完成后通过窗口自定义消息 `WM_APP_EVENT` 把结果投递回 UI 线程，
+//!   不阻塞界面；更新只在用户点击并确认后下载与安装，绝不自动安装或自动重启。
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -20,11 +22,11 @@ use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
     InitCommonControlsEx, EM_SETSEL, EM_SETMARGINS, ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX,
 };
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_ESCAPE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AdjustWindowRect, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetDlgItem, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW, IsDialogMessageW,
-    LoadCursorW, LoadIconW, MessageBoxW, PostQuitMessage, RegisterClassExW, SendMessageW,
+    LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
     SetForegroundWindow, SetProcessDPIAware, SetWindowLongPtrW, SetWindowTextW, ShowWindow,
     TranslateMessage, BN_CLICKED, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CREATESTRUCTW, ES_AUTOHSCROLL,
     ES_LEFT, ES_PASSWORD, GWLP_USERDATA, IDC_ARROW, IDI_APPLICATION, MSG, SW_HIDE, SW_SHOW,
@@ -33,6 +35,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::Win32::System::Console::AttachConsole;
 
+use crate::api::update::{self, CheckOutcome};
 use crate::server::{self, ServerInfo};
 
 // ==================== 版式常量（96 DPI 逻辑像素，运行时按系统 DPI 缩放） ====================
@@ -49,6 +52,18 @@ const SS_PATHELLIPSIS: u32 = 0x8000;
 
 const EM_SETLIMITTEXT: u32 = 0x00C5;
 const MB_ICONERROR: u32 = 0x10;
+const MB_ICONQUESTION: u32 = 0x20;
+const MB_YESNO: u32 = 0x4;
+const MB_DEFBUTTON2: u32 = 0x100;
+const IDYES: i32 = 6;
+
+/// 编辑框 / 滚动条样式（本地数值常量）
+const ES_MULTILINE_U: u32 = 0x0004;
+const ES_READONLY_U: u32 = 0x0800;
+const WS_VSCROLL_U: u32 = 0x0020_0000;
+
+/// 后台线程 → UI 线程的自定义消息（lParam 为 `Box<UiEvent>` 指针）
+const WM_APP_EVENT: u32 = 0x8000 + 1;
 
 const COLOR_BTNFACE: i32 = 15; // Win32 系统色：对话框背景
 
@@ -68,6 +83,7 @@ enum Page {
     Login,
     Home,
     ChangePwd,
+    Update,
 }
 
 // —— 登录页（也是首次设置密码页）——
@@ -111,6 +127,7 @@ const ID_HOME_CHANGE: i32 = 2011;
 const ID_HOME_EXIT: i32 = 2012;
 const ID_HOME_MSG: i32 = 2013;
 const ID_HOME_HINT: i32 = 2014;
+const ID_HOME_UPDATE: i32 = 2015;
 const HOME_IDS: &[i32] = &[
     ID_HOME_STATUS,
     ID_HOME_URL_LBL,
@@ -123,6 +140,7 @@ const HOME_IDS: &[i32] = &[
     ID_HOME_USER,
     ID_HOME_OPEN,
     ID_HOME_CHANGE,
+    ID_HOME_UPDATE,
     ID_HOME_EXIT,
     ID_HOME_MSG,
     ID_HOME_HINT,
@@ -154,6 +172,38 @@ const PWD_IDS: &[i32] = &[
     ID_PWD_BACK,
 ];
 
+// —— 检查更新页 ——
+const ID_UPD_TITLE: i32 = 4001;
+const ID_UPD_CURRENT: i32 = 4002;
+const ID_UPD_STATUS: i32 = 4003;
+const ID_UPD_DETAIL: i32 = 4004;
+const ID_UPD_NOTES: i32 = 4005;
+const ID_UPD_INSTALL: i32 = 4006;
+const ID_UPD_MANUAL: i32 = 4007;
+const ID_UPD_CHECK: i32 = 4008;
+const ID_UPD_BACK: i32 = 4009;
+const UPDATE_IDS: &[i32] = &[
+    ID_UPD_TITLE,
+    ID_UPD_CURRENT,
+    ID_UPD_STATUS,
+    ID_UPD_DETAIL,
+    ID_UPD_NOTES,
+    ID_UPD_INSTALL,
+    ID_UPD_MANUAL,
+    ID_UPD_CHECK,
+    ID_UPD_BACK,
+];
+
+/// 后台更新线程投递给 UI 线程的事件
+enum UiEvent {
+    /// 检查更新完成（Ok=得到结果，Err=本地线程/运行时创建失败；第二项 true 表示由登录后的自动检查触发）
+    CheckDone(Result<CheckOutcome, String>, bool),
+    /// 下载阶段的进度文字（下载完成、开始安装等）
+    InstallProgress(String),
+    /// 下载并安装结束：Ok(新版本号) / Err(失败原因)
+    InstallDone(Result<String, String>),
+}
+
 // ==================== 状态与控件辅助 ====================
 
 struct Ui {
@@ -180,6 +230,16 @@ struct GuiState {
     init_mode: bool,
     cred_user: Option<String>,
     server: Option<ServerInfo>,
+    /// 正在后台检查更新
+    checking: bool,
+    /// 正在后台下载/安装更新
+    installing: bool,
+    /// 已在本进程内成功替换为新版本（需手动重启生效）
+    installed: bool,
+    /// 最近一次检查更新的结果
+    outcome: Option<CheckOutcome>,
+    /// 最近一次下载/安装更新的失败原因（成功后清空）
+    update_err: Option<String>,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -270,6 +330,37 @@ impl Ui {
         hwnd
     }
 
+    /// 只读多行文本框（显示更新说明等长文本，带垂直滚动条）
+    unsafe fn make_notes_edit(&mut self, id: i32, x: i32, y: i32, w: i32, h: i32) -> HWND {
+        let cls = wide("EDIT");
+        let txt = wide("");
+        let style = (WS_CHILD | WS_VISIBLE) as u32
+            | WS_VSCROLL_U
+            | ES_MULTILINE_U
+            | ES_READONLY_U
+            | (ES_AUTOHSCROLL as u32 & 0);
+        let hwnd = CreateWindowExW(
+            0,
+            cls.as_ptr(),
+            txt.as_ptr(),
+            style,
+            self.px(x),
+            self.px(y),
+            self.px(w),
+            self.px(h),
+            self.hwnd,
+            id as usize as *mut c_void,
+            self.hinst,
+            std::ptr::null(),
+        );
+        if !hwnd.is_null() {
+            SendMessageW(hwnd, WM_SETFONT, self.font_small as usize, 1);
+            let margin = (self.px(4) & 0xFFFF) | ((self.px(4) & 0xFFFF) << 16);
+            SendMessageW(hwnd, EM_SETMARGINS, 0x3, margin as isize);
+        }
+        hwnd
+    }
+
     unsafe fn make_button(
         &mut self,
         id: i32,
@@ -355,14 +446,49 @@ unsafe fn focus_ctrl(hwnd: HWND, id: i32) {
 
 /// 在底部反馈标签上显示一行提示（绿色=成功，红色=错误）
 unsafe fn set_feedback(st: *mut GuiState, id: i32, text: &str, ok: bool) {
+    set_label_color(st, id, text, if ok { COLOR_OK } else { COLOR_ERR });
+}
+
+/// 设置静态文本内容与颜色（用于更新状态等需要多种颜色提示的标签）
+unsafe fn set_label_color(st: *mut GuiState, id: i32, text: &str, color: COLORREF) {
     let hwnd = (*st).ui.hwnd;
     let h = GetDlgItem(hwnd, id);
     if h.is_null() {
         return;
     }
-    (*st).ui.colors.insert(h as isize, if ok { COLOR_OK } else { COLOR_ERR });
+    (*st).ui.colors.insert(h as isize, color);
     let w = wide(text);
     SetWindowTextW(h, w.as_ptr());
+}
+
+/// 启用/禁用按钮或其它控件
+unsafe fn set_enabled(hwnd: HWND, id: i32, enabled: bool) {
+    let h = GetDlgItem(hwnd, id);
+    if !h.is_null() {
+        EnableWindow(h, if enabled { 1 } else { 0 });
+    }
+}
+
+/// 显示/隐藏控件
+unsafe fn set_visible(hwnd: HWND, id: i32, visible: bool) {
+    let h = GetDlgItem(hwnd, id);
+    if !h.is_null() {
+        ShowWindow(h, if visible { SW_SHOW } else { SW_HIDE });
+    }
+}
+
+/// 把字节数格式化为易读大小
+fn fmt_size(bytes: u64) -> String {
+    const MB: f64 = 1024.0 * 1024.0;
+    const KB: f64 = 1024.0;
+    let b = bytes as f64;
+    if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.1} KB", b / KB)
+    } else {
+        format!("{} B", bytes)
+    }
 }
 
 fn show_error_box(text: &str) {
@@ -401,10 +527,11 @@ unsafe fn apply_login_mode(st: *mut GuiState) {
 unsafe fn apply_page(st: *mut GuiState, page: Page) {
     let hwnd = (*st).ui.hwnd;
     (*st).page = page;
-    let pages: [(Page, &[i32]); 3] = [
+    let pages: [(Page, &[i32]); 4] = [
         (Page::Login, LOGIN_IDS),
         (Page::Home, HOME_IDS),
         (Page::ChangePwd, PWD_IDS),
+        (Page::Update, UPDATE_IDS),
     ];
     for (p, ids) in pages {
         for &id in ids {
@@ -416,6 +543,9 @@ unsafe fn apply_page(st: *mut GuiState, page: Page) {
     }
     if page == Page::Login {
         apply_login_mode(st);
+    }
+    if page == Page::Update {
+        refresh_update_ui(st);
     }
 }
 
@@ -503,8 +633,9 @@ unsafe fn build_ui(st: *mut GuiState) {
     ui.make_static(ID_HOME_USER_LBL, "管理账号", 40, 178, 72, 24, body, SS_CENTERIMAGE | SS_NOPREFIX, Some(COLOR_GRAY));
     ui.make_static(ID_HOME_USER, &default_user, 118, 178, 402, 24, body, SS_CENTERIMAGE | SS_NOPREFIX, Some(COLOR_TEXT));
     ui.make_button(ID_HOME_OPEN, "打开网页界面", 40, 216, 480, 46, true, btn);
-    ui.make_button(ID_HOME_CHANGE, "修改管理密码", 40, 276, 232, 38, false, body);
-    ui.make_button(ID_HOME_EXIT, "退出软件", 288, 276, 232, 38, false, body);
+    ui.make_button(ID_HOME_CHANGE, "修改管理密码", 40, 276, 152, 38, false, body);
+    ui.make_button(ID_HOME_UPDATE, "检查更新", 204, 276, 152, 38, false, body);
+    ui.make_button(ID_HOME_EXIT, "退出软件", 368, 276, 152, 38, false, body);
     ui.make_static(ID_HOME_MSG, "", 40, 330, 480, 22, small, SS_CENTER | SS_NOPREFIX, Some(COLOR_OK));
     ui.make_static(
         ID_HOME_HINT,
@@ -540,6 +671,31 @@ unsafe fn build_ui(st: *mut GuiState) {
     ui.make_static(ID_PWD_MSG, "", 40, 272, 480, 24, small, SS_CENTER | SS_NOPREFIX, Some(COLOR_ERR));
     ui.make_button(ID_PWD_SAVE, "保存修改", 272, 308, 118, 38, true, body);
     ui.make_button(ID_PWD_BACK, "返回", 402, 308, 118, 38, false, body);
+
+    // ---------- 检查更新页 ----------
+    ui.make_static(ID_UPD_TITLE, "检查更新", 40, 24, 480, 34, title, SS_CENTERIMAGE | SS_NOPREFIX, Some(COLOR_TEXT));
+    let cur_text = format!(
+        "当前版本：v{}（Rust 轻量版） · 完全离线可用",
+        env!("CARGO_PKG_VERSION")
+    );
+    ui.make_static(ID_UPD_CURRENT, &cur_text, 40, 60, 480, 22, body, SS_NOPREFIX, Some(COLOR_GRAY));
+    ui.make_static(
+        ID_UPD_STATUS,
+        "点击「检查更新」查询是否有新版本。\n登录后会自动检查一次（每 24 小时最多一次）；发现新版本时会弹窗询问，\n更新只在手动确认后下载安装，不会后台自动升级，也不会自动重启。",
+        40,
+        86,
+        480,
+        86,
+        body,
+        SS_NOPREFIX,
+        Some(COLOR_GRAY),
+    );
+    ui.make_static(ID_UPD_DETAIL, "", 40, 176, 480, 60, small, SS_NOPREFIX, Some(COLOR_TEXT));
+    ui.make_notes_edit(ID_UPD_NOTES, 40, 238, 480, 70);
+    ui.make_button(ID_UPD_INSTALL, "下载并安装此更新", 40, 316, 220, 38, true, body);
+    ui.make_button(ID_UPD_MANUAL, "前往 GitHub 手动下载", 272, 316, 248, 38, false, body);
+    ui.make_button(ID_UPD_CHECK, "重新检查更新", 40, 362, 150, 36, false, body);
+    ui.make_button(ID_UPD_BACK, "返回", 398, 362, 122, 36, false, body);
 }
 
 // ==================== 按钮业务逻辑 ====================
@@ -648,6 +804,9 @@ unsafe fn on_login(st: *mut GuiState) {
             true,
         ),
     }
+
+    // 登录进入主页后，按节流规则在后台自动检查一次更新（不阻塞、不打扰；发现新版本才弹窗询问）
+    maybe_auto_check(st);
 }
 
 unsafe fn on_open_web(st: *mut GuiState) {
@@ -683,6 +842,313 @@ unsafe fn on_change_pwd(st: *mut GuiState) {
     }
 }
 
+// ==================== 检查更新 / 下载安装（后台线程 + WM_APP_EVENT 回传） ====================
+
+/// 从后台线程把事件投递回 UI 线程
+unsafe fn post_event(hwnd: HWND, ev: UiEvent) {
+    let ptr = Box::into_raw(Box::new(ev));
+    if PostMessageW(hwnd, WM_APP_EVENT, 0, ptr as isize) == 0 {
+        // 窗口已销毁：释放事件，避免泄漏
+        drop(Box::from_raw(ptr));
+    }
+}
+
+/// 根据当前状态刷新「检查更新」页：状态文字、版本详情、更新说明与按钮可用性
+unsafe fn refresh_update_ui(st: *mut GuiState) {
+    let hwnd = (*st).ui.hwnd;
+    let installed = (*st).installed;
+    let checking = (*st).checking;
+    let installing = (*st).installing;
+    let busy = checking || installing;
+    let current = env!("CARGO_PKG_VERSION");
+
+    let mut has_update = false;
+    let mut show_info = false;
+    let mut can_manual = false;
+
+    if installed {
+        set_label_color(
+            st,
+            ID_UPD_STATUS,
+            "新版本已安装完成。请手动关闭本窗口（或在主页点击「退出软件」），然后重新打开软件即可生效。",
+            COLOR_OK,
+        );
+        set_text(hwnd, ID_UPD_DETAIL, "");
+        set_text(hwnd, ID_UPD_NOTES, "");
+    } else if let Some(err) = (*st).update_err.clone() {
+        set_label_color(
+            st,
+            ID_UPD_STATUS,
+            &format!("更新失败：{}。当前版本 v{} 仍可正常使用，可稍后重试。", err, current),
+            COLOR_ERR,
+        );
+        if let Some(o) = &(*st).outcome {
+            if o.available && o.has_update {
+                has_update = true;
+                can_manual = !o.html_url.is_empty();
+            }
+        }
+    } else if let Some(o) = (*st).outcome.clone() {
+        if o.available {
+            if o.has_update {
+                has_update = true;
+                can_manual = !o.html_url.is_empty();
+                if !busy {
+                    show_info = true;
+                    set_label_color(
+                        st,
+                        ID_UPD_STATUS,
+                        &format!("发现新版本：v{}（当前版本 v{}）", o.latest, o.current),
+                        COLOR_ACCENT,
+                    );
+                    let date: String = o.published_at.chars().take(10).collect();
+                    let sha_short: String = o.sha256.chars().take(24).collect();
+                    let source_note = if o.source == "mirror" { "，经国内镜像获取" } else { "" };
+                    let detail = format!(
+                        "最新版本：v{}（{}）  发布时间：{}{}\n安装包：ExamSystem.exe，大小 {}\nSHA-256：{}…",
+                        o.latest,
+                        o.tag,
+                        date,
+                        source_note,
+                        fmt_size(o.asset_size),
+                        sha_short
+                    );
+                    set_text(hwnd, ID_UPD_DETAIL, &detail);
+                    // 多行文本框需要 CRLF 换行
+                    let notes_crlf = o.notes.replace("\r\n", "\n").replace('\n', "\r\n");
+                    set_text(hwnd, ID_UPD_NOTES, &notes_crlf);
+                }
+            } else if !busy {
+                set_label_color(
+                    st,
+                    ID_UPD_STATUS,
+                    &format!("已是最新版本（当前 v{}，更新源最新 v{}），无需更新。", o.current, o.latest),
+                    COLOR_OK,
+                );
+                set_text(hwnd, ID_UPD_DETAIL, "");
+                set_text(hwnd, ID_UPD_NOTES, "");
+            }
+        } else if !busy {
+            set_label_color(st, ID_UPD_STATUS, &format!("检查不可用：{}", o.reason), COLOR_ERR);
+            set_text(hwnd, ID_UPD_DETAIL, "");
+            set_text(hwnd, ID_UPD_NOTES, "");
+        }
+    }
+
+    set_visible(hwnd, ID_UPD_DETAIL, show_info && (*st).page == Page::Update);
+    set_visible(hwnd, ID_UPD_NOTES, show_info && (*st).page == Page::Update);
+
+    set_enabled(hwnd, ID_UPD_CHECK, !busy && !installed);
+    set_enabled(hwnd, ID_UPD_BACK, !installing);
+    set_enabled(hwnd, ID_UPD_INSTALL, has_update && !busy && !installed);
+    set_enabled(hwnd, ID_UPD_MANUAL, can_manual && !installed);
+}
+
+/// 触发一次后台检查更新（手动点击或登录后的自动检查调用；失败不影响其它功能）
+unsafe fn start_check(st: *mut GuiState, is_auto: bool) {
+    if (*st).checking || (*st).installing || (*st).installed {
+        return;
+    }
+    (*st).checking = true;
+    if !is_auto {
+        (*st).update_err = None;
+    }
+    // 自动检查时若用户正停在更新页也显示检查中；在其它页面则只更新隐藏控件
+    set_label_color(st, ID_UPD_STATUS, "正在检查更新，请稍候…", COLOR_ACCENT);
+    refresh_update_ui(st);
+    let hwnd_val = (*st).ui.hwnd as usize;
+    std::thread::spawn(move || {
+        let hwnd = hwnd_val as HWND;
+        let res = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            Ok(rt) => Ok(rt.block_on(update::check_update_impl())),
+            Err(e) => Err(format!("初始化检查线程失败：{}", e)),
+        };
+        unsafe { post_event(hwnd, UiEvent::CheckDone(res, is_auto)) };
+    });
+}
+
+/// 登录成功后按节流规则自动检查一次更新：
+/// - 每 24 小时最多一次（记录在数据目录 update_state.json，手动检查不受限制）
+/// - 后台线程静默执行，不阻塞界面；离线或更新源不可达时不弹窗、不打扰
+/// - 只有发现新版本时才弹窗询问是否更新
+unsafe fn maybe_auto_check(st: *mut GuiState) {
+    if (*st).checking || (*st).installing || (*st).installed || (*st).outcome.is_some() {
+        return;
+    }
+    if update::auto_check_due(&(*st).data_dir) {
+        start_check(st, true);
+    }
+}
+
+/// 用户点击「下载并安装此更新」：弹出确认框 → 确认后在后台线程下载、校验并安装
+unsafe fn on_install_click(st: *mut GuiState) {
+    if (*st).checking || (*st).installing || (*st).installed {
+        return;
+    }
+    let Some(o) = (*st).outcome.clone() else {
+        return;
+    };
+    if !(o.available && o.has_update) {
+        return;
+    }
+    let hwnd = (*st).ui.hwnd;
+    let msg = format!(
+        "确定要下载并安装新版本 v{} 吗？\n\n• 下载完成后会自动校验文件大小与 SHA-256\n• 校验通过后替换当前程序，旧版本保留为备份（失败会自动还原）\n• 安装完成后不会自动重启，需要你手动关闭并重新打开软件\n• 更新包大小约 {}",
+        o.latest,
+        fmt_size(o.asset_size)
+    );
+    let caption = wide("确认安装更新");
+    let text = wide(&msg);
+    let r = MessageBoxW(hwnd, text.as_ptr(), caption.as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
+    if r != IDYES {
+        return;
+    }
+    begin_install(st, &o);
+}
+
+/// 登录后自动检查发现新版本时弹窗询问是否更新（仅用户选择「是」才下载安装）
+unsafe fn show_update_prompt(st: *mut GuiState, o: &CheckOutcome) {
+    let hwnd = (*st).ui.hwnd;
+    let date: String = o.published_at.chars().take(10).collect();
+    let msg = format!(
+        "发现新版本 v{}（当前版本 v{}）\n\n发布时间：{}\n更新包大小：{}\n\n是否现在下载并安装？\n\n• 下载完成后会自动校验文件大小与 SHA-256\n• 安装完成后不会自动重启，需要你手动关闭并重新打开软件\n• 选择「否」不影响使用，之后可随时点击「检查更新」安装",
+        o.latest,
+        o.current,
+        if date.is_empty() { "未知" } else { &date },
+        fmt_size(o.asset_size)
+    );
+    let caption = wide("发现新版本");
+    let text = wide(&msg);
+    let r = MessageBoxW(hwnd, text.as_ptr(), caption.as_ptr(), MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2);
+    if r == IDYES {
+        apply_page(st, Page::Update);
+        begin_install(st, o);
+        focus_ctrl(hwnd, ID_UPD_BACK);
+    } else {
+        // 用户暂不更新：停留主页，仅留一条不打扰的提示
+        set_label_color(
+            st,
+            ID_HOME_MSG,
+            &format!("发现新版本 v{}，可随时点击「检查更新」查看并安装", o.latest),
+            COLOR_ACCENT,
+        );
+    }
+}
+
+/// 开始下载并安装更新（调用前已完成用户确认）：后台线程下载 → 校验 → 替换，不自动重启
+unsafe fn begin_install(st: *mut GuiState, o: &CheckOutcome) {
+    if (*st).checking || (*st).installing || (*st).installed {
+        return;
+    }
+    if !(o.available && o.has_update) {
+        return;
+    }
+    let hwnd = (*st).ui.hwnd;
+    (*st).installing = true;
+    (*st).update_err = None;
+    set_label_color(
+        st,
+        ID_UPD_STATUS,
+        &format!("正在下载更新包（约 {}），请稍候…", fmt_size(o.asset_size)),
+        COLOR_ACCENT,
+    );
+    refresh_update_ui(st);
+
+    let hwnd_val = hwnd as usize;
+    std::thread::spawn(move || {
+        let h = hwnd_val as HWND;
+        let res: Result<String, String> = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            Ok(rt) => match rt.block_on(update::download_update_impl()) {
+                Ok(d) => {
+                    unsafe {
+                        post_event(
+                            h,
+                            UiEvent::InstallProgress(format!("更新包已下载并通过校验（{}），正在安装…", fmt_size(d.size as u64))),
+                        )
+                    };
+                    match update::install_update_impl() {
+                        Ok(v) => Ok(v),
+                        Err((_, msg)) => Err(msg),
+                    }
+                }
+                Err((_, msg)) => Err(msg),
+            },
+            Err(e) => Err(format!("初始化下载线程失败：{}", e)),
+        };
+        unsafe { post_event(h, UiEvent::InstallDone(res)) };
+    });
+}
+
+/// 更新页「前往 GitHub 手动下载」
+unsafe fn on_manual_download(st: *mut GuiState) {
+    let url = (*st)
+        .outcome
+        .as_ref()
+        .map(|o| o.html_url.clone())
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "https://github.com/hbnnwwt/Exam_v5.0/releases".to_string());
+    if open::that(&url).is_err() {
+        set_label_color(st, ID_UPD_STATUS, &format!("无法打开浏览器，请手动访问：{}", url), COLOR_ERR);
+    }
+}
+
+/// 处理后台线程投递回来的更新事件（在 UI 线程执行）
+unsafe fn on_update_event(st: *mut GuiState, ev: UiEvent) {
+    match ev {
+        UiEvent::CheckDone(res, is_auto) => {
+            (*st).checking = false;
+            if is_auto {
+                // 记录自动检查时间：无论成功与否，24 小时内不再自动检查
+                update::mark_auto_check(&(*st).data_dir);
+            }
+            let outcome = match res {
+                Ok(o) => o,
+                Err(e) => CheckOutcome {
+                    current: env!("CARGO_PKG_VERSION").to_string(),
+                    available: false,
+                    has_update: false,
+                    latest: String::new(),
+                    tag: String::new(),
+                    release_name: String::new(),
+                    notes: String::new(),
+                    published_at: String::new(),
+                    html_url: String::new(),
+                    asset_size: 0,
+                    sha256: String::new(),
+                    source: String::new(),
+                    reason: e,
+                },
+            };
+            let prompt = is_auto && outcome.available && outcome.has_update && !(*st).installed && (*st).page == Page::Home;
+            (*st).outcome = Some(outcome);
+            refresh_update_ui(st);
+            if prompt {
+                if let Some(o) = (*st).outcome.clone() {
+                    show_update_prompt(st, &o);
+                }
+            }
+        }
+        UiEvent::InstallProgress(msg) => {
+            set_label_color(st, ID_UPD_STATUS, &msg, COLOR_ACCENT);
+            refresh_update_ui(st);
+        }
+        UiEvent::InstallDone(res) => {
+            (*st).installing = false;
+            match res {
+                Ok(_ver) => {
+                    (*st).installed = true;
+                    (*st).update_err = None;
+                    (*st).outcome = None;
+                }
+                Err(e) => {
+                    (*st).update_err = Some(e);
+                }
+            }
+            refresh_update_ui(st);
+        }
+    }
+}
+
 unsafe fn on_command(st: *mut GuiState, id: i32) {
     let hwnd = (*st).ui.hwnd;
     match id {
@@ -700,6 +1166,30 @@ unsafe fn on_command(st: *mut GuiState, id: i32) {
         ID_PWD_SAVE => on_change_pwd(st),
         ID_PWD_BACK => {
             set_feedback(st, ID_PWD_MSG, "", true);
+            apply_page(st, Page::Home);
+            focus_ctrl(hwnd, ID_HOME_OPEN);
+        }
+        ID_HOME_UPDATE => {
+            apply_page(st, Page::Update);
+            // 主页的「检查更新」是明确的用户操作：只要当前空闲就重新检查一次
+            if !(*st).installed && !(*st).checking && !(*st).installing {
+                start_check(st, false);
+            }
+            if (*st).checking || (*st).installing {
+                focus_ctrl(hwnd, ID_UPD_BACK);
+            } else {
+                focus_ctrl(hwnd, ID_UPD_CHECK);
+            }
+        }
+        ID_UPD_CHECK => {
+            start_check(st, false);
+            if (*st).checking {
+                focus_ctrl(hwnd, ID_UPD_BACK);
+            }
+        }
+        ID_UPD_INSTALL => on_install_click(st),
+        ID_UPD_MANUAL => on_manual_download(st),
+        ID_UPD_BACK => {
             apply_page(st, Page::Home);
             focus_ctrl(hwnd, ID_HOME_OPEN);
         }
@@ -750,6 +1240,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_DESTROY => {
             PostQuitMessage(0);
+            0
+        }
+        WM_APP_EVENT => {
+            // 后台更新线程投递的事件：lParam 为 Box<UiEvent> 指针，取回所有权后处理
+            let ptr = lparam as *mut UiEvent;
+            if !ptr.is_null() {
+                let ev = *Box::from_raw(ptr);
+                let st = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut GuiState;
+                if !st.is_null() {
+                    on_update_event(st, ev);
+                }
+            }
             0
         }
         _ => DefWindowProcW(hwnd, msg, wparam, lparam),
@@ -820,6 +1322,11 @@ pub fn run(base_port: u16, data_dir_arg: Option<PathBuf>) {
             init_mode,
             cred_user,
             server: None,
+            checking: false,
+            installing: false,
+            installed: false,
+            outcome: None,
+            update_err: None,
         });
         let st = Box::into_raw(state);
 

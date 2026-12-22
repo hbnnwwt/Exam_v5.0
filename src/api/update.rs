@@ -254,7 +254,27 @@ pub async fn version() -> Response {
 
 // ==================== 接口：检查更新 ====================
 
-pub async fn check_update() -> Response {
+/// 检查更新的完整结果（HTTP 接口与桌面图形界面共用）
+#[derive(Clone, Debug)]
+pub struct CheckOutcome {
+    pub current: String,
+    pub available: bool,
+    pub has_update: bool,
+    pub latest: String,
+    pub tag: String,
+    pub release_name: String,
+    pub notes: String,
+    pub published_at: String,
+    pub html_url: String,
+    pub asset_size: u64,
+    pub sha256: String,
+    pub source: String,
+    /// 检查不可用时的原因说明（available=false 时有效）
+    pub reason: String,
+}
+
+/// 检查是否有新版本（仅在用户手动触发时调用；失败不返回 Err，而是 available=false + reason）
+pub async fn check_update_impl() -> CheckOutcome {
     match fetch_latest_release().await {
         Ok((info, source)) => {
             let has_update = match (parse_version(CURRENT_VERSION), parse_version(&info.version)) {
@@ -262,30 +282,67 @@ pub async fn check_update() -> Response {
                 _ => false,
             };
             store_cached(&info);
-            ok(json!({
-                "currentVersion": CURRENT_VERSION,
-                "available": true,
-                "hasUpdate": has_update,
-                "latestVersion": info.version,
-                "tag": info.tag,
-                "releaseName": info.name,
-                "releaseNotes": info.notes,
-                "publishedAt": info.published_at,
-                "htmlUrl": info.html_url,
-                "assetName": ASSET_NAME,
-                "assetSize": info.asset_size,
-                "sha256": info.sha256,
-                "source": source,
-                "checkedAt": now_iso(),
-            }))
+            CheckOutcome {
+                current: CURRENT_VERSION.to_string(),
+                available: true,
+                has_update,
+                latest: info.version.clone(),
+                tag: info.tag.clone(),
+                release_name: info.name.clone(),
+                notes: info.notes.clone(),
+                published_at: info.published_at.clone(),
+                html_url: info.html_url.clone(),
+                asset_size: info.asset_size,
+                sha256: info.sha256.clone(),
+                source,
+                reason: String::new(),
+            }
         }
-        Err(e) => ok(json!({
-            "currentVersion": CURRENT_VERSION,
+        Err(e) => CheckOutcome {
+            current: CURRENT_VERSION.to_string(),
+            available: false,
+            has_update: false,
+            latest: String::new(),
+            tag: String::new(),
+            release_name: String::new(),
+            notes: String::new(),
+            published_at: String::new(),
+            html_url: String::new(),
+            asset_size: 0,
+            sha256: String::new(),
+            source: String::new(),
+            reason: format!("当前无法连接更新源（可能离线、被网络限制或更新源暂不可用）：{}", e),
+        },
+    }
+}
+
+pub async fn check_update() -> Response {
+    let r = check_update_impl().await;
+    if r.available {
+        ok(json!({
+            "currentVersion": r.current,
+            "available": true,
+            "hasUpdate": r.has_update,
+            "latestVersion": r.latest,
+            "tag": r.tag,
+            "releaseName": r.release_name,
+            "releaseNotes": r.notes,
+            "publishedAt": r.published_at,
+            "htmlUrl": r.html_url,
+            "assetName": ASSET_NAME,
+            "assetSize": r.asset_size,
+            "sha256": r.sha256,
+            "source": r.source,
+            "checkedAt": now_iso(),
+        }))
+    } else {
+        ok(json!({
+            "currentVersion": r.current,
             "available": false,
             "hasUpdate": false,
-            "reason": format!("当前无法连接更新源（可能离线、被网络限制或更新源暂不可用）：{}", e),
+            "reason": r.reason,
             "checkedAt": now_iso(),
-        })),
+        }))
     }
 }
 
@@ -299,7 +356,17 @@ fn download_candidates(orig: &str) -> Vec<String> {
     v
 }
 
-pub async fn download_update(State(_state): State<SharedState>) -> Response {
+/// 下载更新包的结果（已通过大小与 SHA-256 校验并保存为待安装文件）
+#[derive(Clone, Debug)]
+pub struct DownloadOutcome {
+    pub version: String,
+    pub size: usize,
+    pub sha256: String,
+    pub verified: bool,
+}
+
+/// 下载更新包并校验（错误用 `(是否请求错误, 说明)` 表示：true → HTTP 400，false → HTTP 500）
+pub async fn download_update_impl() -> Result<DownloadOutcome, (bool, String)> {
     // 优先用刚才检查到的版本信息；缓存过期则重新查询（仍然是用户手动触发的流程）
     let info = match cached_release() {
         Some(i) => i,
@@ -308,20 +375,20 @@ pub async fn download_update(State(_state): State<SharedState>) -> Response {
                 store_cached(&i);
                 i
             }
-            Err(e) => return bad_request(format!("无法获取版本信息：{}", e)),
+            Err(e) => return Err((true, format!("无法获取版本信息：{}", e))),
         },
     };
 
     let exe = match std::env::current_exe() {
         Ok(p) => p,
-        Err(e) => return server_error(format!("无法定位当前程序文件：{}", e)),
+        Err(e) => return Err((false, format!("无法定位当前程序文件：{}", e))),
     };
     let dir = match exe.parent() {
         Some(d) => d.to_path_buf(),
-        None => return server_error("无法定位程序所在目录"),
+        None => return Err((false, "无法定位程序所在目录".to_string())),
     };
     if std::fs::create_dir_all(&dir).is_err() {
-        return server_error("无法写入程序所在目录");
+        return Err((false, "无法写入程序所在目录".to_string()));
     }
     let staging = dir.join(STAGING_NAME);
     let partial = dir.join("ExamSystem.update.part");
@@ -332,7 +399,7 @@ pub async fn download_update(State(_state): State<SharedState>) -> Response {
         .build()
     {
         Ok(c) => c,
-        Err(e) => return server_error(format!("初始化下载器失败：{}", e)),
+        Err(e) => return Err((false, format!("初始化下载器失败：{}", e))),
     };
 
     let mut last_err = String::from("unknown error");
@@ -386,34 +453,55 @@ pub async fn download_update(State(_state): State<SharedState>) -> Response {
             last_err = format!("保存更新包失败: {}", e);
             continue;
         }
-        return ok_msg(
-            json!({
-                "version": info.version,
-                "size": bytes.len(),
-                "sha256": info.sha256,
-                "verified": !info.sha256.is_empty(),
-            }),
-            Some("更新包下载并校验完成"),
-        );
+        return Ok(DownloadOutcome {
+            version: info.version.clone(),
+            size: bytes.len(),
+            sha256: info.sha256.clone(),
+            verified: !info.sha256.is_empty(),
+        });
     }
     let _ = std::fs::remove_file(&partial);
-    server_error(format!("下载更新失败（已尝试直连与镜像）：{}", last_err))
+    Err((false, format!("下载更新失败（已尝试直连与镜像）：{}", last_err)))
+}
+
+pub async fn download_update(State(_state): State<SharedState>) -> Response {
+    match download_update_impl().await {
+        Ok(d) => ok_msg(
+            json!({
+                "version": d.version,
+                "size": d.size,
+                "sha256": d.sha256,
+                "verified": d.verified,
+            }),
+            Some("更新包下载并校验完成"),
+        ),
+        Err((bad, msg)) => {
+            if bad {
+                bad_request(msg)
+            } else {
+                server_error(msg)
+            }
+        }
+    }
 }
 
 // ==================== 接口：安装更新（用户确认后调用；不自动重启） ====================
 
-pub async fn install_update(State(_state): State<SharedState>) -> Response {
+/// 安装已下载的更新包（用户确认后调用；不自动重启）
+///
+/// 成功返回新版本号；错误用 `(是否请求错误, 说明)` 表示（true → HTTP 400，false → HTTP 500）。
+pub fn install_update_impl() -> Result<String, (bool, String)> {
     let exe = match std::env::current_exe() {
         Ok(p) => p,
-        Err(e) => return server_error(format!("无法定位当前程序文件：{}", e)),
+        Err(e) => return Err((false, format!("无法定位当前程序文件：{}", e))),
     };
     let dir = match exe.parent() {
         Some(d) => d.to_path_buf(),
-        None => return server_error("无法定位程序所在目录"),
+        None => return Err((false, "无法定位程序所在目录".to_string())),
     };
     let staging = dir.join(STAGING_NAME);
     if !staging.exists() {
-        return bad_request("未找到已下载的更新包，请先点击「检查更新」并下载");
+        return Err((true, "未找到已下载的更新包，请先点击「检查更新」并下载".to_string()));
     }
 
     // 安装前再次校验更新包完整性（对应缓存中的版本摘要）
@@ -424,7 +512,7 @@ pub async fn install_update(State(_state): State<SharedState>) -> Response {
                 let len = std::fs::metadata(&staging).map(|m| m.len()).unwrap_or(0);
                 if len != info.asset_size {
                     let _ = std::fs::remove_file(&staging);
-                    return bad_request("更新包大小不正确，可能已损坏，请重新下载");
+                    return Err((true, "更新包大小不正确，可能已损坏，请重新下载".to_string()));
                 }
             }
         } else {
@@ -432,7 +520,7 @@ pub async fn install_update(State(_state): State<SharedState>) -> Response {
                 Ok(h) if h == info.sha256 => {}
                 _ => {
                     let _ = std::fs::remove_file(&staging);
-                    return bad_request("更新包校验失败，可能已损坏，请重新下载");
+                    return Err((true, "更新包校验失败，可能已损坏，请重新下载".to_string()));
                 }
             }
         }
@@ -444,23 +532,35 @@ pub async fn install_update(State(_state): State<SharedState>) -> Response {
 
     // 1) 运行中的 exe 允许同目录改名：先改名为备份
     if let Err(e) = std::fs::rename(&exe, &backup) {
-        return server_error(format!("无法替换程序文件（可能缺少写入权限，或程序位于只读目录）：{}", e));
+        return Err((false, format!("无法替换程序文件（可能缺少写入权限，或程序位于只读目录）：{}", e)));
     }
     // 2) 把已校验的新版本改名为正式文件名；失败则回滚
     if let Err(e) = std::fs::rename(&staging, &exe) {
         let _ = std::fs::rename(&backup, &exe);
-        return server_error(format!("替换程序文件失败，已恢复原版本：{}", e));
+        return Err((false, format!("替换程序文件失败，已恢复原版本：{}", e)));
     }
 
-    let new_ver = cached.map(|c| c.version).unwrap_or_default();
-    ok_msg(
-        json!({
-            "installedVersion": new_ver,
-            "backup": BACKUP_NAME,
-            "restartRequired": true,
-        }),
-        Some("新版本已安装，请手动关闭并重新打开软件后生效"),
-    )
+    Ok(cached.map(|c| c.version).unwrap_or_default())
+}
+
+pub async fn install_update(State(_state): State<SharedState>) -> Response {
+    match install_update_impl() {
+        Ok(new_ver) => ok_msg(
+            json!({
+                "installedVersion": new_ver,
+                "backup": BACKUP_NAME,
+                "restartRequired": true,
+            }),
+            Some("新版本已安装，请手动关闭并重新打开软件后生效"),
+        ),
+        Err((bad, msg)) => {
+            if bad {
+                bad_request(msg)
+            } else {
+                server_error(msg)
+            }
+        }
+    }
 }
 
 /// 启动时清理上次升级遗留的旧版本备份（若存在且未被占用）
@@ -469,4 +569,38 @@ pub fn cleanup_old_backup(exe_dir: &std::path::Path) {
     if p.exists() {
         let _ = std::fs::remove_file(p);
     }
+}
+
+// ==================== 自动检查的节流状态（仅由桌面界面在登录成功后调用） ====================
+
+/// 自动检查间隔：登录后最多每 24 小时自动检查一次（手动「检查更新」不受此限制）
+const AUTO_CHECK_INTERVAL_SECS: u64 = 24 * 3600;
+const AUTO_CHECK_STATE_FILE: &str = "update_state.json";
+
+fn unix_now() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// 是否该在登录后自动检查一次更新：从未检查过，或距上次自动检查已满 24 小时
+pub fn auto_check_due(data_dir: &std::path::Path) -> bool {
+    let path = data_dir.join(AUTO_CHECK_STATE_FILE);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return true;
+    };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else {
+        return true;
+    };
+    let last = v.get("lastAutoCheck").and_then(|x| x.as_u64()).unwrap_or(0);
+    let now = unix_now();
+    now < last || now.saturating_sub(last) >= AUTO_CHECK_INTERVAL_SECS
+}
+
+/// 记录本次自动检查的时间（写入失败不影响任何功能）
+pub fn mark_auto_check(data_dir: &std::path::Path) {
+    let path = data_dir.join(AUTO_CHECK_STATE_FILE);
+    let body = json!({ "lastAutoCheck": unix_now() }).to_string();
+    let _ = std::fs::write(path, body);
 }

@@ -3,6 +3,12 @@ use rusqlite::{params, Connection};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+/// 默认页脚版权文案（含软件著作权登记信息：研究生复试管理系统 V1.0 · 登记号 2026SR1230722）
+pub const DEFAULT_FOOTER_COPYRIGHT: &str =
+    "版权所有 © 2026 北京石油化工学院 | 研究生复试管理系统 V1.0 | 软著登记号：2026SR1230722";
+/// 旧版默认页脚文案（用于旧数据库自动迁移）
+pub const LEGACY_FOOTER_COPYRIGHT: &str = "版权所有 © 2026 北京石油化工学院";
+
 #[allow(dead_code)]
 pub struct AppState {
     pub db: Mutex<Connection>,
@@ -165,13 +171,18 @@ CREATE TABLE IF NOT EXISTS api_keys (id TEXT PRIMARY KEY, api_key TEXT, base_url
     // 默认系统设置
     for (attr, value) in [
         ("header_title", "北京石油化工学院研究生复试"),
-        ("footer_copyright", "版权所有 © 2026 北京石油化工学院"),
+        ("footer_copyright", DEFAULT_FOOTER_COPYRIGHT),
     ] {
         conn.execute(
             "INSERT OR IGNORE INTO settings (attribute, value) VALUES (?1, ?2)",
             params![attr, value],
         )?;
     }
+    // 旧库页脚迁移：仅当仍是旧默认文案时，更新为带软著信息的默认文案（用户自定义的不动）
+    let _ = conn.execute(
+        "UPDATE settings SET value = ?1, updated_at = CURRENT_TIMESTAMP WHERE attribute = 'footer_copyright' AND value = ?2",
+        params![DEFAULT_FOOTER_COPYRIGHT, LEGACY_FOOTER_COPYRIGHT],
+    );
 
     // 默认科目（仅在科目表为空时写入）
     let subject_count: i64 = conn

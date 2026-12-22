@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "exam-system"
-version = "5.0.0"
+version = "5.0.1"
 dependencies = [
  "axum",
  "base64 0.22.1",

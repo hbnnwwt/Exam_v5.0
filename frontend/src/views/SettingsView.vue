@@ -209,7 +209,7 @@
 
     <!-- 底部版权 -->
     <footer class="footer">
-      <p>{{ footerSettings.footerCopyright || '版权所有 © 2026 北京石油化工学院 | 联系方式：wangwentong@bipt.edu.cn' }}</p>
+      <p>{{ footerSettings.footerCopyright || '版权所有 © 2026 北京石油化工学院 | 研究生复试管理系统 V1.0 | 软著登记号：2026SR1230722' }}</p>
     </footer>
   </div>
 </template>

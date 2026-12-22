@@ -796,7 +796,7 @@ pub async fn export_html(State(state): State<SharedState>) -> Response {
     html.push_str(&format!(
         r#"
     <div class="footer">
-        <p>北京石油化工学院研究生复试系统 | 生成时间: {}</p>
+        <p>北京石油化工学院 | 研究生复试管理系统 V1.0 | 软著登记号：2026SR1230722 | 生成时间: {}</p>
     </div>
 </body>
 </html>

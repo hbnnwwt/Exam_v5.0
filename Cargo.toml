@@ -1,6 +1,6 @@
 [package]
 name = "exam-system"
-version = "5.3.10"
+version = "5.3.11"
 edition = "2021"
 description = "研究生复试系统 - Rust 轻量版"
 

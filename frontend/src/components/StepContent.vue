@@ -60,32 +60,103 @@
       <p class="step-description">{{ currentStepInfo.description || '感谢考生的配合！' }}</p>
     </div>
 
-    <!-- 科目选择弹窗 - 新增 -->
-    <div v-if="showSubjectModal" class="modal-overlay">
-      <div class="modal subject-modal" @click.stop>
-        <div class="modal-header">
-          <h3>选择专业科目</h3>
-          <button class="modal-close" @click="closeSubjectModal">&times;</button>
+    <!-- 科目选择弹窗 -->
+    <div v-if="showSubjectModal" class="modal-overlay subject-modal-overlay">
+      <div
+        class="modal subject-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="subject-modal-title"
+        @click.stop
+      >
+        <div class="subject-modal-header">
+          <div class="subject-modal-heading">
+            <span class="subject-modal-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z" />
+                <path d="M9 7h6" />
+                <path d="M9 11h4" />
+              </svg>
+            </span>
+            <div>
+              <h3 id="subject-modal-title">选择专业科目</h3>
+              <p v-if="subjects.length > 0" class="subject-modal-subtitle">
+                仅显示题库中已有题目的科目，共 {{ subjects.length }} 个可选
+              </p>
+              <p v-else class="subject-modal-subtitle">从题库中已有题目的科目里选择抽题范围</p>
+            </div>
+          </div>
+          <button type="button" class="subject-modal-close" aria-label="关闭" @click="closeSubjectModal">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
         </div>
+
         <div v-if="subjects.length === 0" class="subject-empty">
-          <p class="subject-empty-title">暂无可抽取的专业科目</p>
-          <p class="subject-empty-hint">请先在「题库管理 → 专业题目」中添加题目并设置科目。</p>
+          <div class="subject-empty-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+              <path d="M12 11v5" />
+              <path d="M9.5 13.5h5" />
+            </svg>
+          </div>
+          <h4 class="subject-empty-title">暂无可抽取的专业科目</h4>
+          <p class="subject-empty-hint">当前题库中还没有设置科目的专业题目，请先补充题目后再抽取。</p>
+          <div class="subject-empty-guide">
+            <span class="subject-empty-guide-num">1</span>
+            <p>打开 <strong>题库管理 → 专业题目</strong>，添加题目并选择对应科目</p>
+            <span class="subject-empty-guide-num">2</span>
+            <p>回到这里点击 <strong>重新检查</strong>，即可选择科目并抽取题目</p>
+          </div>
         </div>
+
         <div v-else class="subject-grid">
           <button
             v-for="subject in subjects"
             :key="subject.code"
+            type="button"
+            :aria-pressed="selectedSubject === subject.code"
             :class="['subject-item', { selected: selectedSubject === subject.code }]"
             @click="selectedSubject = subject.code"
+            @dblclick="confirmSubject"
           >
-            {{ subject.name }}
+            <span class="subject-item-main">
+              <span class="subject-item-radio" aria-hidden="true"></span>
+              <span class="subject-item-name">{{ subject.name }}</span>
+            </span>
+            <span class="subject-item-count">{{ subject.questionCount }} 道题</span>
           </button>
         </div>
-        <div class="modal-footer">
-          <button @click="closeSubjectModal" class="cancel-btn">取消</button>
-          <button @click="confirmSubject" class="confirm-btn" :disabled="!selectedSubject">
-            确定
-          </button>
+
+        <div class="subject-modal-footer">
+          <template v-if="subjects.length === 0">
+            <button type="button" class="subject-link-btn" @click="goToQuestionEditor">
+              前往题库管理
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 17 17 7" />
+                <path d="M8 7h9v9" />
+              </svg>
+            </button>
+            <div class="subject-footer-actions">
+              <button type="button" class="subject-btn-ghost" @click="closeSubjectModal">关闭</button>
+              <button type="button" class="subject-btn-primary" :disabled="subjectsLoading" @click="reloadSubjects">
+                {{ subjectsLoading ? '检查中...' : '重新检查' }}
+              </button>
+            </div>
+          </template>
+          <template v-else>
+            <span class="subject-selection-summary">
+              {{ selectedSubjectName ? `已选择：${selectedSubjectName}` : '请选择一个科目' }}
+            </span>
+            <div class="subject-footer-actions">
+              <button type="button" class="subject-btn-ghost" @click="closeSubjectModal">取消</button>
+              <button type="button" class="subject-btn-primary" :disabled="!selectedSubject" @click="confirmSubject">
+                确定
+              </button>
+            </div>
+          </template>
         </div>
       </div>
     </div>
@@ -188,9 +259,11 @@ const currentStepInfo = computed(() => {
 
 // 科目列表 - 从数据库加载
 const subjects = ref([])
+const subjectsLoading = ref(false)
 
 // 加载科目列表
 const loadSubjects = async () => {
+  subjectsLoading.value = true
   try {
     const response = await api.get('/api/subjects')
     if (response.success && response.data) {
@@ -199,17 +272,34 @@ const loadSubjects = async () => {
         .filter(s => Number(s.questionCount || 0) > 0)
         .map(s => ({
           code: s.value,
-          name: s.label
+          name: s.label || s.value,
+          questionCount: Number(s.questionCount || 0)
         }))
     }
   } catch (error) {
     console.error('加载科目列表失败:', error)
+  } finally {
+    subjectsLoading.value = false
   }
+}
+
+// 重新检查可抽取科目
+const reloadSubjects = async () => {
+  await loadSubjects()
+  if (subjects.value.length === 0) {
+    toast.info('仍未检测到可抽取的专业科目，请先在题库中添加题目并设置科目')
+  }
+}
+
+// 前往题库管理（新标签页打开，保留当前考试进度）
+const goToQuestionEditor = () => {
+  window.open('/editor', '_blank', 'noopener')
 }
 
 // 组件挂载时加载科目
 onMounted(() => {
   loadSubjects()
+  window.addEventListener('keydown', handleSubjectModalEscape, true)
   // 注册全局图片预览函数（供v-html中的onclick调用）
   window.showImagePreview = (url) => {
     previewImageUrl.value = url
@@ -222,7 +312,16 @@ onUnmounted(() => {
   if (animationTimer.value) {
     clearInterval(animationTimer.value)
   }
+  window.removeEventListener('keydown', handleSubjectModalEscape, true)
 })
+
+// Esc 关闭科目选择弹窗（不影响其他快捷键）
+function handleSubjectModalEscape(event) {
+  if (event.key !== 'Escape' || !showSubjectModal.value) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  closeSubjectModal()
+}
 
 // 状态
 const showQuestionModal = ref(false)
@@ -248,6 +347,10 @@ const modalTitle = computed(() => {
   }
   const subject = subjects.value.find(s => s.code === selectedSubject.value)
   return `专业题目抽取 - ${subject?.name || ''}`
+})
+
+const selectedSubjectName = computed(() => {
+  return subjects.value.find(s => s.code === selectedSubject.value)?.name || ''
 })
 
 // 科目选择
@@ -1109,69 +1212,416 @@ defineExpose({ startDraw })
 }
 
 /* 科目选择弹窗 */
+.subject-modal-overlay {
+  padding: 20px;
+  box-sizing: border-box;
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(5px);
+}
+
 .subject-modal {
-  max-width: 500px;
+  width: min(560px, 100%);
+  max-width: 560px;
+  max-height: min(680px, calc(100vh - 40px));
+  background: #fff;
+  border: 1px solid rgba(226, 232, 240, 0.95);
+  border-radius: 18px;
+  box-shadow: 0 24px 64px rgba(15, 23, 42, 0.28), 0 2px 8px rgba(15, 23, 42, 0.08);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  animation: subject-modal-in 0.18s ease-out;
+}
+
+@keyframes subject-modal-in {
+  from { opacity: 0; transform: translateY(10px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.subject-modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 22px 24px 18px;
+  border-bottom: 1px solid #eef2f7;
+}
+
+.subject-modal-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.subject-modal-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: #eff6ff;
+  color: #2563eb;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.subject-modal-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.subject-modal-header h3 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.3;
+}
+
+.subject-modal-subtitle {
+  margin: 4px 0 0;
+  font-size: 12.5px;
+  color: #64748b;
+  line-height: 1.45;
+}
+
+.subject-modal-close {
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.18s, color 0.18s;
+}
+
+.subject-modal-close svg {
+  width: 18px;
+  height: 18px;
+}
+
+.subject-modal-close:hover {
+  background: #f1f5f9;
+  color: #475569;
 }
 
 .subject-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 15px;
-  padding: 20px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding: 20px 24px;
+  overflow-y: auto;
+}
+
+.subject-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 15px 16px;
+  background: #fff;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 12px;
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: #1e293b;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.18s, background 0.18s, box-shadow 0.18s;
+}
+
+.subject-item:hover {
+  border-color: #93c5fd;
+  background: #f8faff;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.08);
+}
+
+.subject-item:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
+}
+
+.subject-item.selected {
+  border-color: #2563eb;
+  background: #eff6ff;
+  color: #1d4ed8;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12);
+}
+
+.subject-item-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.subject-item-radio {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  border: 2px solid #cbd5e1;
+  border-radius: 50%;
+  background: #fff;
+  flex-shrink: 0;
+  transition: border-color 0.18s, background 0.18s;
+}
+
+.subject-item-radio::after {
+  content: '';
+  position: absolute;
+  inset: 4px;
+  border-radius: 50%;
+  background: #fff;
+  transform: scale(0);
+  transition: transform 0.15s;
+}
+
+.subject-item.selected .subject-item-radio {
+  border-color: #2563eb;
+  background: #2563eb;
+}
+
+.subject-item.selected .subject-item-radio::after {
+  transform: scale(1);
+}
+
+.subject-item-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subject-item-count {
+  flex-shrink: 0;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.subject-item.selected .subject-item-count {
+  background: #dbeafe;
+  color: #1d4ed8;
 }
 
 .subject-empty {
-  padding: 28px 24px;
+  padding: 28px 24px 24px;
   text-align: center;
+  overflow-y: auto;
+}
+
+.subject-empty-icon {
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 16px;
+  border-radius: 20px;
+  border: 1px solid #dbeafe;
+  background: linear-gradient(135deg, #eff6ff, #f8fafc);
+  color: #3b82f6;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.subject-empty-icon svg {
+  width: 30px;
+  height: 30px;
 }
 
 .subject-empty-title {
   margin: 0 0 8px;
-  font-size: 15px;
-  font-weight: 600;
-  color: #495057;
+  font-size: 17px;
+  font-weight: 700;
+  color: #1e293b;
 }
 
 .subject-empty-hint {
-  margin: 0;
+  margin: 0 auto;
+  max-width: 380px;
   font-size: 13px;
-  line-height: 1.6;
-  color: #6c757d;
+  line-height: 1.7;
+  color: #64748b;
 }
 
-.subject-item {
-  padding: 20px;
-  background: #f8f9fa;
-  border: 2px solid #dee2e6;
-  border-radius: 8px;
-  font-size: 16px;
+.subject-empty-guide {
+  max-width: 400px;
+  margin: 20px auto 0;
+  padding: 14px 16px;
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  text-align: left;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  background: #f8fafc;
+}
+
+.subject-empty-guide-num {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #dbeafe;
+  color: #1d4ed8;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+.subject-empty-guide p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: #475569;
+}
+
+.subject-empty-guide strong {
+  color: #1e293b;
+  font-weight: 600;
+}
+
+.subject-modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 16px 24px;
+  border-top: 1px solid #eef2f7;
+  background: #fbfdff;
+}
+
+.subject-selection-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: #64748b;
+}
+
+.subject-footer-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.subject-btn-ghost,
+.subject-btn-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 18px;
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: background 0.18s, border-color 0.18s, color 0.18s, box-shadow 0.18s;
 }
 
-.subject-item:hover {
-  background: #e9ecef;
-  border-color: #adb5bd;
+.subject-btn-ghost {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #475569;
 }
 
-.subject-item.selected {
-  background: #e7f5ff;
-  border-color: #007bff;
-  color: #007bff;
-  font-weight: bold;
+.subject-btn-ghost:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+  color: #1e293b;
 }
 
-.cancel-btn {
-  padding: 10px 20px;
-  background: #6c757d;
-  color: white;
+.subject-btn-primary {
+  border: 1px solid #2563eb;
+  background: #2563eb;
+  color: #fff;
+  box-shadow: 0 4px 10px rgba(37, 99, 235, 0.22);
+}
+
+.subject-btn-primary:hover:not(:disabled) {
+  border-color: #1d4ed8;
+  background: #1d4ed8;
+}
+
+.subject-btn-primary:disabled {
+  border-color: #cbd5e1;
+  background: #cbd5e1;
+  color: #fff;
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+.subject-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 0;
   border: none;
-  border-radius: 6px;
+  background: transparent;
+  color: #2563eb;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
   cursor: pointer;
 }
 
-.cancel-btn:hover {
-  background: #5a6268;
+.subject-link-btn svg {
+  width: 14px;
+  height: 14px;
+}
+
+.subject-link-btn:hover {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
+
+@media (max-width: 560px) {
+  .subject-modal-overlay {
+    padding: 14px;
+  }
+
+  .subject-modal-header,
+  .subject-modal-footer {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+
+  .subject-grid {
+    grid-template-columns: 1fr;
+    padding: 16px 18px;
+  }
+
+  .subject-empty {
+    padding: 24px 18px 20px;
+  }
+
+  .subject-modal-footer {
+    flex-wrap: wrap;
+  }
+
+  .subject-link-btn {
+    width: 100%;
+  }
+
+  .subject-footer-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
 }
 /* 子题目样式 */
 .sub-question {

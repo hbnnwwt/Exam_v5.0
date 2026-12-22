@@ -255,6 +255,28 @@
               </div>
 
               <div v-if="jobMessage" :class="['version-msg', jobError ? 'version-msg-warn' : 'version-msg-ok']">{{ jobMessage }}</div>
+
+              <!-- 更新代理设置：仅「检查更新 / 下载更新」使用 -->
+              <div class="proxy-box">
+                <div class="proxy-row">
+                  <label class="proxy-label" for="update-proxy-input">更新代理</label>
+                  <input
+                    id="update-proxy-input"
+                    v-model="proxyInput"
+                    class="proxy-input"
+                    type="text"
+                    spellcheck="false"
+                    autocomplete="off"
+                    placeholder="http://127.0.0.1:7890（留空 = 不使用代理）"
+                    :disabled="proxySaving"
+                    @keyup.enter="saveProxy(false)"
+                  />
+                  <button class="save-btn version-btn" :disabled="proxySaving" @click="saveProxy(false)">{{ proxySaving ? '保存中…' : '保存' }}</button>
+                  <button class="save-btn version-btn" :disabled="proxySaving || checking" @click="saveProxy(true)">保存并检查更新</button>
+                </div>
+                <p class="form-hint">仅「检查更新 / 下载更新」走此代理，其它功能完全离线、不受影响。支持 http://、https://、socks5:// 代理（如 Clash 的 http://127.0.0.1:7890，不写协议默认按 http:// 处理）；留空保存即不使用代理（直连 GitHub，失败时自动尝试国内镜像）。</p>
+                <div v-if="proxyMessage" :class="['version-msg', proxyError ? 'version-msg-warn' : 'version-msg-ok']">{{ proxyMessage }}</div>
+              </div>
             </div>
           </template>
         </div>
@@ -466,6 +488,53 @@ const phaseText = ref('')
 const jobMessage = ref('')
 const jobError = ref(false)
 
+// 更新代理设置（仅检查更新 / 下载更新走代理）
+const proxyInput = ref('')
+const proxySaving = ref(false)
+const proxyMessage = ref('')
+const proxyError = ref(false)
+
+// 读取当前生效的更新代理设置（纯本地接口，不联网）
+const loadProxy = async () => {
+  try {
+    const response = await api.get('/api/system/update-proxy')
+    if (response && response.success && response.data) {
+      proxyInput.value = response.data.proxy || ''
+    }
+  } catch (error) {
+    console.error('获取代理设置失败:', error)
+  }
+}
+
+// 保存更新代理设置；andCheck=true 时保存后立即重新检查更新
+const saveProxy = async (andCheck) => {
+  if (proxySaving.value) return
+  proxySaving.value = true
+  proxyMessage.value = ''
+  proxyError.value = false
+  try {
+    const response = await api.post('/api/system/update-proxy', { proxy: proxyInput.value || '' })
+    if (response && response.success && response.data) {
+      proxyInput.value = response.data.proxy || ''
+      proxyMessage.value = proxyInput.value
+        ? `已保存：更新将使用代理 ${proxyInput.value}`
+        : '已保存：不使用代理（直连 GitHub，失败时自动尝试国内镜像）'
+      if (andCheck) {
+        await checkUpdate()
+      }
+    } else {
+      proxyError.value = true
+      proxyMessage.value = '保存失败：' + ((response && response.error) || '未知错误')
+    }
+  } catch (error) {
+    console.error('保存代理设置失败:', error)
+    proxyError.value = true
+    proxyMessage.value = '保存失败：' + extractErr(error, '网络异常')
+  } finally {
+    proxySaving.value = false
+  }
+}
+
 // 获取当前版本（纯本地接口，不联网）
 const loadVersion = async () => {
   try {
@@ -503,7 +572,7 @@ const checkUpdate = async () => {
   jobError.value = false
   updateInfo.value = null
   try {
-    const response = await api.get('/api/system/check-update', { timeout: 45000 })
+    const response = await api.get('/api/system/check-update', { timeout: 60000 })
     if (response && response.success && response.data) {
       if (!response.data.available) {
         checkResult.value = 'unavailable'
@@ -577,6 +646,8 @@ onMounted(async () => {
   await loadFooterSettings()
   // 读取当前版本号（本地接口）
   await loadVersion()
+  // 读取更新代理设置（本地接口）
+  await loadProxy()
 })
 
 // 加载底部版权信息
@@ -1162,5 +1233,56 @@ const loadFooterSettings = async () => {
   white-space: pre-wrap;
   word-break: break-word;
   font-family: inherit;
+}
+
+/* ===== 更新代理设置 ===== */
+.proxy-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--color-border-light, #e5e7eb);
+}
+
+.proxy-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.proxy-label {
+  font-size: var(--font-size-sm, 14px);
+  font-weight: 600;
+  color: var(--color-text, #1f2937);
+  white-space: nowrap;
+}
+
+.proxy-input {
+  flex: 1;
+  min-width: 220px;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--color-border, #d1d5db);
+  border-radius: 6px;
+  font-size: var(--font-size-sm, 14px);
+  color: var(--color-text, #1f2937);
+  background: #fff;
+  box-sizing: border-box;
+}
+
+.proxy-input:focus {
+  outline: none;
+  border-color: var(--color-primary, #1e3a8a);
+  box-shadow: 0 0 0 2px rgba(30, 58, 138, 0.12);
+}
+
+.proxy-input:disabled {
+  background: #f3f4f6;
+  color: #9ca3af;
+}
+
+.proxy-box .form-hint {
+  margin: 0;
 }
 </style>

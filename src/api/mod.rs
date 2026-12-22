@@ -233,6 +233,10 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/export-api/pdf", get(export::export_pdf))
         // ---------- 版本与手动升级（全部为用户手动触发；不参与启动/核心流程） ----------
         .route("/api/system/version", get(update::version))
+        .route(
+            "/api/system/update-proxy",
+            get(update::get_update_proxy).post(update::set_update_proxy),
+        )
         .route("/api/system/check-update", get(update::check_update))
         .route("/api/system/download-update", post(update::download_update))
         .route("/api/system/install-update", post(update::install_update))

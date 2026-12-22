@@ -87,6 +87,8 @@ struct Prepared {
 
 async fn prepare(data_dir: PathBuf, port: u16) -> Result<Prepared, String> {
     crate::state::ensure_dirs(&data_dir);
+    // 供更新模块定位数据目录下的 update_proxy.json（命令行无界面模式也支持代理设置）
+    crate::api::update::set_data_dir(data_dir.clone());
     let db_path = data_dir.join("interview_system.db");
     let conn = crate::state::open_db(&db_path)
         .map_err(|e| format!("数据库初始化失败: {} ({})", e, db_path.display()))?;

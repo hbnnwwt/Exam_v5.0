@@ -1,6 +1,6 @@
 [package]
 name = "exam-system"
-version = "5.3.5"
+version = "5.3.6"
 edition = "2021"
 description = "研究生复试系统 - Rust 轻量版"
 
@@ -19,7 +19,7 @@ rust-embed = "8"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4"] }
 rand = "0.8"
-reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "charset"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "charset", "socks"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
 base64 = "0.22"
 mime_guess = "2"
@@ -36,6 +36,9 @@ windows-sys = { version = "0.61", features = [
     "Win32_Graphics_Gdi",
     "Win32_System_LibraryLoader",
     "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
     "Win32_UI_Controls",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",

@@ -10,9 +10,12 @@
 use crate::resp::{bad_request, now_iso, ok, ok_msg, server_error};
 use axum::extract::State;
 use axum::response::Response;
+use axum::Json;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use super::SharedState;
@@ -29,6 +32,169 @@ const DEFAULT_PROXIES: [&str; 2] = ["https://gh-proxy.com/", "https://ghproxy.ne
 const STAGING_NAME: &str = "ExamSystem.update.exe";
 /// 安装时旧版本备份（新版本启动成功后会清理；若需回滚可手动改名回来）
 const BACKUP_NAME: &str = "ExamSystem.old.exe";
+
+// ==================== 更新代理设置 ====================
+//
+// 仅在「检查更新 / 下载更新」时生效，不影响其它离线功能。
+// 优先级：界面保存的 `数据目录/update_proxy.json` > 环境变量 EXAM_UPDATE_PROXY > 不使用代理（直连 + 国内镜像）。
+
+/// 写入数据目录的代理配置文件名
+pub const PROXY_FILE_NAME: &str = "update_proxy.json";
+
+/// 数据目录（由桌面程序启动与本地服务启动时注入），用于定位 update_proxy.json
+static DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// 记录数据目录（进程内只生效一次；须在发起任何更新网络请求之前调用）
+pub fn set_data_dir(dir: PathBuf) {
+    let _ = DATA_DIR.set(dir);
+}
+
+fn update_data_dir() -> Option<&'static Path> {
+    DATA_DIR.get().map(|p| p.as_path())
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ProxyFile {
+    #[serde(default)]
+    version: u32,
+    #[serde(default)]
+    proxy: String,
+}
+
+/// 当前生效的更新代理设置（桌面界面与网页端共用）
+#[derive(Debug, Clone)]
+pub struct ProxyStatus {
+    /// 生效的代理地址（已规范化）；空字符串表示未使用代理
+    pub proxy: String,
+    /// 来源："config"（界面保存的配置）/ "env"（环境变量 EXAM_UPDATE_PROXY）/ "none"
+    pub source: String,
+    /// 配置文件完整路径（便于界面提示）
+    pub config_path: String,
+    /// 环境变量 EXAM_UPDATE_PROXY 的值（未设置时为空）
+    pub env_proxy: String,
+}
+
+/// 规范化并校验代理地址：
+/// - 留空 → `Ok(None)`（不使用代理）
+/// - 不写协议（如 `127.0.0.1:7890`）→ 自动补 `http://`
+/// - 支持 http://、https://、socks5://、socks5h://
+pub fn normalize_proxy(input: &str) -> Result<Option<String>, String> {
+    let t = input.trim();
+    if t.is_empty() {
+        return Ok(None);
+    }
+    if t.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("代理地址不能包含空格或换行".to_string());
+    }
+    let raw = if t.contains("://") {
+        t.to_string()
+    } else {
+        format!("http://{}", t)
+    };
+    let lower = raw.to_ascii_lowercase();
+    let scheme = lower.split("://").next().unwrap_or("");
+    match scheme {
+        "http" | "https" | "socks5" | "socks5h" => {}
+        _ => {
+            return Err(format!(
+                "不支持的代理协议「{}://」，仅支持 http://、https://、socks5://（例如 http://127.0.0.1:7890）",
+                scheme
+            ))
+        }
+    }
+    let trimmed = raw.trim_end_matches('/').to_string();
+    let host_part = trimmed.split("://").nth(1).unwrap_or("");
+    if host_part.is_empty() || host_part.starts_with(':') || host_part.starts_with('/') {
+        return Err("代理地址缺少主机名或端口（例如 http://127.0.0.1:7890）".to_string());
+    }
+    // 用 reqwest 的代理构造器做最终格式校验（只解析，不发起连接）
+    reqwest::Proxy::all(&trimmed).map_err(|e| format!("代理地址格式无效：{}", short_err(&e.to_string())))?;
+    Ok(Some(trimmed))
+}
+
+fn read_proxy_file(dir: &Path) -> Option<ProxyFile> {
+    let text = std::fs::read_to_string(dir.join(PROXY_FILE_NAME)).ok()?;
+    serde_json::from_str::<ProxyFile>(&text).ok()
+}
+
+/// 计算当前生效的代理（None 表示不使用代理）及其来源
+fn effective_proxy() -> (Option<String>, &'static str) {
+    if let Some(dir) = update_data_dir() {
+        if let Some(cfg) = read_proxy_file(dir) {
+            let p = cfg.proxy.trim();
+            if p.is_empty() {
+                return (None, "config");
+            }
+            return match normalize_proxy(p) {
+                Ok(v) => (v, "config"),
+                Err(_) => (None, "config"),
+            };
+        }
+    }
+    if let Ok(v) = std::env::var("EXAM_UPDATE_PROXY") {
+        if let Ok(Some(p)) = normalize_proxy(&v) {
+            return (Some(p), "env");
+        }
+    }
+    (None, "none")
+}
+
+/// 读取当前生效的更新代理状态
+pub fn proxy_status() -> ProxyStatus {
+    let (proxy, source) = effective_proxy();
+    let env_proxy = std::env::var("EXAM_UPDATE_PROXY")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let config_path = update_data_dir()
+        .map(|d| d.join(PROXY_FILE_NAME).display().to_string())
+        .unwrap_or_default();
+    ProxyStatus {
+        proxy: proxy.unwrap_or_default(),
+        source: source.to_string(),
+        config_path,
+        env_proxy,
+    }
+}
+
+/// 保存代理设置到数据目录下的 update_proxy.json；传入空字符串表示不使用代理（返回规范化后的地址）
+pub fn save_proxy(input: &str) -> Result<String, String> {
+    let norm = normalize_proxy(input)?;
+    let dir = update_data_dir().ok_or_else(|| "数据目录尚未初始化，无法保存代理设置".to_string())?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("无法创建数据目录：{}", e))?;
+    let cfg = ProxyFile {
+        version: 1,
+        proxy: norm.clone().unwrap_or_default(),
+    };
+    let json = serde_json::to_string_pretty(&cfg).map_err(|e| e.to_string())?;
+    let path = dir.join(PROXY_FILE_NAME);
+    let tmp = dir.join(format!("{}.tmp", PROXY_FILE_NAME));
+    std::fs::write(&tmp, json.as_bytes()).map_err(|e| format!("写入代理设置失败：{}", e))?;
+    if path.exists() {
+        let _ = std::fs::remove_file(&path);
+    }
+    if let Err(e) = std::fs::rename(&tmp, &path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("保存代理设置失败：{}", e));
+    }
+    Ok(norm.unwrap_or_default())
+}
+
+/// 构造带代理设置的 HTTP 客户端构造器：
+/// 配置了代理时所有更新请求（含镜像兜底）都经该代理转发；未配置时显式禁用隐式代理，
+/// 保持「先直连 GitHub、失败再走国内镜像」的原有行为。
+fn update_client_builder() -> Result<reqwest::ClientBuilder, String> {
+    let (proxy, _) = effective_proxy();
+    let builder = reqwest::Client::builder();
+    match proxy {
+        Some(url) => {
+            let p = reqwest::Proxy::all(&url)
+                .map_err(|e| format!("代理地址无效（{}）：{}", url, short_err(&e.to_string())))?;
+            Ok(builder.proxy(p))
+        }
+        None => Ok(builder.no_proxy()),
+    }
+}
 
 #[derive(Clone, Debug)]
 struct ReleaseInfo {
@@ -126,9 +292,9 @@ async fn fetch_latest_release() -> Result<(ReleaseInfo, String), String> {
         urls.push((format!("{}{}", p, url), "mirror"));
     }
 
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(12))
+    let client = update_client_builder()?
+        .connect_timeout(Duration::from_secs(8))
+        .timeout(Duration::from_secs(16))
         .build()
         .map_err(|e| short_err(&e.to_string()))?;
 
@@ -253,6 +419,39 @@ pub async fn version() -> Response {
     }))
 }
 
+// ==================== 接口：更新代理设置 ====================
+
+fn proxy_status_json() -> Value {
+    let s = proxy_status();
+    json!({
+        "proxy": s.proxy,
+        "source": s.source,
+        "envProxy": s.env_proxy,
+        "configFile": s.config_path,
+    })
+}
+
+/// GET /api/system/update-proxy —— 读取当前生效的更新代理设置（纯本地读取，不联网）
+pub async fn get_update_proxy() -> Response {
+    ok(proxy_status_json())
+}
+
+/// POST /api/system/update-proxy —— 保存更新代理设置（请求体 `{ "proxy": "http://127.0.0.1:7890" }`，留空表示不使用代理）
+pub async fn set_update_proxy(Json(body): Json<Value>) -> Response {
+    let input = body.get("proxy").and_then(|v| v.as_str()).unwrap_or("");
+    match save_proxy(input) {
+        Ok(saved) => {
+            let msg = if saved.is_empty() {
+                "已保存：不使用代理（直连 GitHub，失败时自动尝试国内镜像）".to_string()
+            } else {
+                format!("已保存：更新将使用代理 {}", saved)
+            };
+            ok_msg(proxy_status_json(), Some(&msg))
+        }
+        Err(e) => bad_request(e),
+    }
+}
+
 // ==================== 接口：检查更新 ====================
 
 /// 检查更新的完整结果（HTTP 接口与桌面图形界面共用）
@@ -270,8 +469,10 @@ pub struct CheckOutcome {
     pub asset_size: u64,
     pub sha256: String,
     pub source: String,
-    /// 检查不可用时的原因说明（available=false 时有效）
+    /// 检查不可用时的原因说明（available=false 时有效，含排查提示，适合完整展示）
     pub reason: String,
+    /// 检查不可用时的简短底层错误（available=false 时有效，适合桌面界面单行显示）
+    pub detail: String,
 }
 
 /// 检查是否有新版本（仅在用户手动触发时调用；失败不返回 Err，而是 available=false + reason）
@@ -297,23 +498,32 @@ pub async fn check_update_impl() -> CheckOutcome {
                 sha256: info.sha256.clone(),
                 source,
                 reason: String::new(),
+                detail: String::new(),
             }
         }
-        Err(e) => CheckOutcome {
-            current: CURRENT_VERSION.to_string(),
-            available: false,
-            has_update: false,
-            latest: String::new(),
-            tag: String::new(),
-            release_name: String::new(),
-            notes: String::new(),
-            published_at: String::new(),
-            html_url: String::new(),
-            asset_size: 0,
-            sha256: String::new(),
-            source: String::new(),
-            reason: format!("当前无法连接更新源（可能离线、被网络限制或更新源暂不可用）：{}", e),
-        },
+        Err(e) => {
+            let (proxy, _) = effective_proxy();
+            let hint = match proxy {
+                Some(url) => format!("；已配置代理 {}，请确认代理软件正在运行且能访问外网", url),
+                None => "；如本机运行了 Clash / v2rayN 等代理软件，可在更新页「代理设置」中填写代理地址后重试".to_string(),
+            };
+            CheckOutcome {
+                current: CURRENT_VERSION.to_string(),
+                available: false,
+                has_update: false,
+                latest: String::new(),
+                tag: String::new(),
+                release_name: String::new(),
+                notes: String::new(),
+                published_at: String::new(),
+                html_url: String::new(),
+                asset_size: 0,
+                sha256: String::new(),
+                source: String::new(),
+                reason: format!("当前无法连接更新源（可能离线、被网络限制或更新源暂不可用）：{}{}", e, hint),
+                detail: e,
+            }
+        }
     }
 }
 
@@ -413,12 +623,15 @@ where
     let staging = dir.join(STAGING_NAME);
     let partial = dir.join("ExamSystem.update.part");
 
-    let client = match reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(900))
-        .build()
-    {
-        Ok(c) => c,
+    let client = match update_client_builder() {
+        Ok(b) => match b
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(900))
+            .build()
+        {
+            Ok(c) => c,
+            Err(e) => return Err((false, format!("初始化下载器失败：{}", e))),
+        },
         Err(e) => return Err((false, format!("初始化下载器失败：{}", e))),
     };
 

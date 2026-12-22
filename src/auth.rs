@@ -31,6 +31,18 @@ pub fn auth_path(data_dir: &Path) -> PathBuf {
     data_dir.join(AUTH_FILE_NAME)
 }
 
+/// 逐条检查密码规则（供界面实时提示使用，与 `validate_password` 保持一致）
+/// 返回：[密码长度 6–64 位, 不含空格/控制字符, 不与用户名相同, 非全相同字符]
+pub fn password_rule_checks(password: &str, username: &str) -> [bool; 4] {
+    let n = password.chars().count();
+    let len_ok = (MIN_PASSWORD_LEN..=MAX_PASSWORD_LEN).contains(&n);
+    let chars_ok = !password.chars().any(|c| c.is_whitespace() || c.is_control());
+    let not_user = !password.is_empty() && !password.eq_ignore_ascii_case(username);
+    let first = password.chars().next();
+    let not_all_same = !password.is_empty() && !password.chars().all(|c| Some(c) == first);
+    [len_ok, chars_ok, not_user, not_all_same]
+}
+
 /// 读取已保存的凭据：`Ok(None)` 表示尚未设置管理员账号
 pub fn load(data_dir: &Path) -> Result<Option<AuthCred>, String> {
     let path = auth_path(data_dir);

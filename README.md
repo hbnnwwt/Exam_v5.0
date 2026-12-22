@@ -22,17 +22,34 @@
 
 ## 运行
 
-直接双击 `ExamSystem.exe`（或命令行运行）：
+### 图形界面（默认）
+
+直接双击 `ExamSystem.exe`（不带参数）会打开桌面窗口，不再只显示黑窗：
+
+1. **首次使用**：设置管理员用户名（默认 `admin`）和密码（6–64 位、不能含空格、不能与用户名相同、不能全为相同字符），确认后自动登录；
+2. **登录**：输入用户名和密码，校验通过后在后台启动本地 Web 服务并自动在浏览器打开网页界面；密码错误提示「用户名或密码错误」，空输入也有对应提示；
+3. **主页**：显示「● 服务运行中」、访问地址、软件版本、数据目录、管理账号，并提供按钮：
+   - **打开网页界面**：在默认浏览器打开 `http://localhost:<端口>`；
+   - **修改管理密码**：填写原密码、新密码、确认新密码，逐项校验并给出错误提示（原密码不正确、长度不足、与用户名相同、全部为相同字符、与原密码相同、两次输入不一致等），成功后立即生效；
+   - **退出软件**：停止本地服务并退出（直接关闭窗口同样退出）。
+4. 管理密码只以「随机盐 + 60,000 次迭代 SHA-256」哈希保存在数据目录的 `admin_auth.json`，不保存明文。**忘记密码**：关闭软件后删除该文件，再次启动会回到「首次设置密码」流程（考生数据不受影响）。
+
+界面使用 Windows 自带的 Win32 控件实现（无 WebView / Electron / Python 等额外依赖），体积与运行时开销都很小，完全离线可用。代码结构：`src/gui.rs`（窗口与页面，控件 ID 按页面分组登记，新增页面只需加一组 ID 与命令分支）、`src/auth.rs`（密码校验与哈希存储）、`src/server.rs`（本地服务启动，图形界面与命令行模式共用）。
+
+### 命令行模式（兼容旧用法）
+
+带以下任一参数时以命令行无界面方式启动（行为与 5.1.0 及以前一致，适合脚本/服务器场景）：
 
 ```powershell
-ExamSystem.exe                 # 默认端口 5000，自动打开浏览器
-ExamSystem.exe --port 8080     # 指定端口
-ExamSystem.exe --no-open       # 不自动打开浏览器（服务器/脚本场景）
-ExamSystem.exe --data-dir D:\exam-data   # 指定数据目录
-ExamSystem.exe 5000            # 兼容原 Flask 的位置参数写法
+ExamSystem.exe --headless             # 强制无界面启动，默认端口 5000
+ExamSystem.exe --port 8080            # 指定端口（自动进入无界面模式）
+ExamSystem.exe --no-open              # 不自动打开浏览器（无界面模式）
+ExamSystem.exe --data-dir D:\exam-data   # 指定数据目录（图形 / 命令行模式均可用）
+ExamSystem.exe 5000                   # 兼容原 Flask 的位置参数写法（无界面模式）
+ExamSystem.exe --help                 # 查看帮助
 ```
 
-启动后访问 `http://localhost:5000`（若端口被占用会自动顺延尝试后续端口）。
+启动后访问 `http://localhost:5000`（若端口被占用会自动顺延尝试后续端口）。网页端接口未做任何鉴权改动，保持与原版完全兼容。
 
 ### 数据目录
 
@@ -42,6 +59,7 @@ ExamSystem.exe 5000            # 兼容原 Flask 的位置参数写法
 ExamSystem.exe
 data/
 ├── interview_system.db     # SQLite 数据库（首次启动自动初始化）
+├── admin_auth.json         # 桌面端管理员账号（加盐哈希，首次设置密码后生成）
 ├── ai_providers.json       # AI Provider 默认模板（首次启动自动生成，不含 Key）
 ├── uploads/                # 上传的题目图片
 │   └── thumbs/             # 缩略图
@@ -80,7 +98,10 @@ cargo build --release
 Exam_v5.0_rust/
 ├── Cargo.toml
 ├── src/
-│   ├── main.rs           # 入口：参数解析、初始化、自动打开浏览器
+│   ├── main.rs           # 入口：参数解析（无参数→图形界面，带参数→命令行无界面模式）
+│   ├── gui.rs            # 桌面图形界面（Win32 原生控件：登录 / 主页 / 修改管理密码）
+│   ├── auth.rs           # 管理员凭据：校验规则、加盐迭代 SHA-256、admin_auth.json 读写
+│   ├── server.rs         # 本地 Web 服务启动与运行（图形界面与命令行模式共用）
 │   ├── state.rs          # 全局状态、SQLite 建表/迁移/默认数据、操作日志
 │   ├── resp.rs           # 统一响应封装（success/data/message/error/timestamp）
 │   ├── embed.rs          # rust-embed 静态资源嵌入
@@ -125,6 +146,7 @@ Exam_v5.0_rust/
 ## 与原版的主要差异
 
 - 运行时：从「Python 便携包 + Node 构建 + Flask」变为单个 `ExamSystem.exe`；内存占用和启动速度显著改善。
+- 桌面入口：默认启动图形界面（管理员登录 → 启动本地服务 → 一键打开网页界面 / 修改管理密码），不再是黑窗；仍保留 `--port` / `--no-open` / `--headless` 等命令行方式完全兼容旧脚本。
 - PDF 导出：改为 Rust 原生生成的矢量 PDF（文字可选中、图片按比例缩放、字体子集内嵌，文件体积小），版式对应原 reportlab 报告（标题、统计概况、专业科目分布表、考生信息表、题目框与图片）。
 - 修复了原版若干小问题：默认 Provider 在数据库中 name 为空时回退到模板名称；保存 Provider 时保留原有 `is_default` 与 `apiFormat`；自定义 Provider 的显示名称与接口格式可持久化；更新科目时不会因缺少 `code` 字段而把科目代码清空；`/api/image`（设置页 Logo 上传路径）与 `/api/upload/image` 同时可用。
 - SQLite 表结构、默认步骤/设置/科目以及全部接口返回结构与原版兼容；旧数据库可直接复用（启动时自动迁移缺失字段）。

@@ -67,7 +67,11 @@
           <h3>选择专业科目</h3>
           <button class="modal-close" @click="closeSubjectModal">&times;</button>
         </div>
-        <div class="subject-grid">
+        <div v-if="subjects.length === 0" class="subject-empty">
+          <p class="subject-empty-title">暂无可抽取的专业科目</p>
+          <p class="subject-empty-hint">请先在「题库管理 → 专业题目」中添加题目并设置科目。</p>
+        </div>
+        <div v-else class="subject-grid">
           <button
             v-for="subject in subjects"
             :key="subject.code"
@@ -190,11 +194,13 @@ const loadSubjects = async () => {
   try {
     const response = await api.get('/api/subjects')
     if (response.success && response.data) {
-      // 转换为 { code, name } 格式
-      subjects.value = response.data.map(s => ({
-        code: s.value,
-        name: s.label
-      }))
+      // 仅保留已有题目的专业科目，避免抽题时出现空科目
+      subjects.value = response.data
+        .filter(s => Number(s.questionCount || 0) > 0)
+        .map(s => ({
+          code: s.value,
+          name: s.label
+        }))
     }
   } catch (error) {
     console.error('加载科目列表失败:', error)
@@ -259,8 +265,9 @@ const confirmSubject = () => {
 }
 
 // 打开专业题抽题 - 触发科目选择弹窗
-const openProfessionalQuestion = () => {
+const openProfessionalQuestion = async () => {
   selectedSubject.value = ''
+  await loadSubjects()
   showSubjectModal.value = true
 }
 
@@ -1111,6 +1118,25 @@ defineExpose({ startDraw })
   grid-template-columns: repeat(2, 1fr);
   gap: 15px;
   padding: 20px;
+}
+
+.subject-empty {
+  padding: 28px 24px;
+  text-align: center;
+}
+
+.subject-empty-title {
+  margin: 0 0 8px;
+  font-size: 15px;
+  font-weight: 600;
+  color: #495057;
+}
+
+.subject-empty-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #6c757d;
 }
 
 .subject-item {

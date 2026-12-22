@@ -1,1 +1,0 @@
-import{k as t}from"./index-B22ssUfS.js";const i=()=>t.get("/api/ai/providers"),o=e=>t.post("/api/ai/generate",e,{timeout:6e4}),r=e=>t.post("/api/ai/batch-generate",e,{timeout:12e4}),s=()=>t.get("/api/ai/default-provider"),p=e=>t.post("/api/ai/default-provider",{provider:e});export{i as a,r as b,o as c,s as g,p as s};

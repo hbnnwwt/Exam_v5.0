@@ -224,7 +224,7 @@
     </main>
 
     <!-- 添加自定义提供商弹窗 -->
-    <div v-if="showAddModal" class="modal-overlay" @click.self="showAddModal = false">
+    <div v-if="showAddModal" class="modal-overlay">
       <div class="modal-content">
         <h3>添加自定义 AI 提供商</h3>
 

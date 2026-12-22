@@ -61,7 +61,7 @@
     </div>
 
     <!-- 科目选择弹窗 - 新增 -->
-    <div v-if="showSubjectModal" class="modal-overlay" @click="closeSubjectModal">
+    <div v-if="showSubjectModal" class="modal-overlay">
       <div class="modal subject-modal" @click.stop>
         <div class="modal-header">
           <h3>选择专业科目</h3>
@@ -95,7 +95,7 @@
     </div>
 
     <!-- 题目选择弹窗 -->
-    <div v-if="showQuestionModal" class="modal-overlay" @click="closeModal">
+    <div v-if="showQuestionModal" class="modal-overlay">
       <div class="modal question-modal" @click.stop>
         <div class="modal-header">
           <h3>{{ modalTitle }}</h3>

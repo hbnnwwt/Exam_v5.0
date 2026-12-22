@@ -254,7 +254,7 @@
     </main>
 
     <!-- 科目编辑弹窗 -->
-    <div v-if="showSubjectModal" class="modal-overlay subject-modal-overlay" @click="closeSubjectModal" role="dialog" aria-modal="true" :aria-labelledby="isEditingSubject ? 'subject-edit-title' : 'subject-add-title'">
+    <div v-if="showSubjectModal" class="modal-overlay subject-modal-overlay" role="dialog" aria-modal="true" :aria-labelledby="isEditingSubject ? 'subject-edit-title' : 'subject-add-title'">
       <div class="modal" @click.stop @keydown.enter="saveSubject">
         <div class="modal-header">
           <div class="modal-title-group">
@@ -380,7 +380,7 @@
     </Transition>
 
     <!-- 批量修改科目弹窗 -->
-    <div v-if="showBatchSubjectModal" class="modal-overlay" @click="showBatchSubjectModal = false">
+    <div v-if="showBatchSubjectModal" class="modal-overlay">
       <div class="modal" @click.stop>
         <div class="modal-header">
           <h3>批量修改科目</h3>
@@ -406,7 +406,7 @@
 
     <!-- 添加/编辑题目弹窗 -->
     <Transition name="modal-fade">
-      <div v-if="showModal" class="modal-overlay" @click="closeModal">
+      <div v-if="showModal" class="modal-overlay">
         <div class="modal" @click.stop role="dialog" aria-modal="true" :aria-labelledby="'modal-title-' + (isEditing ? 'edit' : 'add')">
           <div class="modal-header">
             <div class="modal-title-group">
@@ -628,7 +628,7 @@
     </Transition>
 
     <!-- 批量导入弹窗 -->
-    <div v-if="showBatchImportModal" class="modal-overlay" @click="closeBatchImportModal">
+    <div v-if="showBatchImportModal" class="modal-overlay">
       <div class="modal modal-large" @click.stop>
         <div class="modal-header">
           <h3>批量导入题目</h3>
@@ -719,7 +719,7 @@
     </div>
 
     <!-- AI 批量生成弹窗 -->
-    <div v-if="showAiBatchModal" class="modal-overlay" @click="closeAiBatchModal">
+    <div v-if="showAiBatchModal" class="modal-overlay">
       <div class="modal modal-large" @click.stop>
         <div class="modal-header">
           <h3>AI 批量生成题目</h3>
@@ -819,7 +819,7 @@
     </div>
 
     <!-- 批量导出弹窗 -->
-    <div v-if="showBatchExportModal" class="modal-overlay" @click="closeBatchExportModal">
+    <div v-if="showBatchExportModal" class="modal-overlay">
       <div class="modal modal-large" @click.stop>
         <div class="modal-header">
           <h3>批量导出题目</h3>

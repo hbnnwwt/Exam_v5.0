@@ -706,7 +706,7 @@ unsafe fn build_ui(st: *mut GuiState) {
     ui.make_static(ID_UPD_CURRENT, &cur_text, 40, 58, 480, 22, body, SS_NOPREFIX, Some(COLOR_GRAY));
     ui.make_static(
         ID_UPD_STATUS,
-        "点击「重新检查更新」可随时查询是否有新版本。\n启动时（登录前）会自动检查一次，每 24 小时最多一次；\n发现新版本会弹窗询问，确认后才会下载安装，不会自动重启。",
+        "点击「重新检查更新」可随时查询是否有新版本。\n每次启动打开登录界面时都会自动检查一次；\n发现新版本会弹窗询问，确认后才会下载并替换旧版本，不会自动重启。",
         40,
         84,
         480,
@@ -920,7 +920,7 @@ unsafe fn refresh_update_ui(st: *mut GuiState) {
         set_label_color(
             st,
             ID_UPD_STATUS,
-            "新版本已安装完成。请手动关闭本窗口（或在主页点击「退出软件」），然后重新打开软件即可生效。",
+            "新版本已安装完成，旧版本已替换。请退出软件后重新打开即可生效。\n（右键右下角托盘图标选择「退出软件」；已登录时也可在主页点击「退出软件」）",
             COLOR_OK,
         );
     } else if let Some(err) = (*st).update_err.clone() {
@@ -1005,17 +1005,14 @@ unsafe fn start_check(st: *mut GuiState, is_auto: bool) {
     });
 }
 
-/// 启动时（打开登录窗口、登录之前）按节流规则自动检查一次更新：
-/// - 每 24 小时最多一次（记录在数据目录 update_state.json，手动检查不受限制）
-/// - 后台线程静默执行，不阻塞界面；离线或更新源不可达时不弹窗、不打扰
-/// - 只有发现新版本时才弹窗询问用户是否现在下载并安装
+/// 启动时（打开登录窗口、登录之前）自动检查一次更新：
+/// - 每次启动都会在后台线程静默检查一次（不设时间间隔，不阻塞界面；离线或更新源不可达时不弹窗、不打扰）
+/// - 只有发现新版本时才在登录界面弹窗询问用户是否现在下载并安装；确认后下载、校验并替换旧版本
 unsafe fn maybe_auto_check(st: *mut GuiState) {
     if (*st).checking || (*st).installing || (*st).installed || (*st).outcome.is_some() {
         return;
     }
-    if update::auto_check_due(&(*st).data_dir) {
-        start_check(st, true);
-    }
+    start_check(st, true);
 }
 
 /// 用户点击「下载并安装此更新」：弹出确认框 → 确认后在后台线程下载、校验并安装
@@ -1031,7 +1028,7 @@ unsafe fn on_install_click(st: *mut GuiState) {
     }
     let hwnd = (*st).ui.hwnd;
     let msg = format!(
-        "确定要下载并安装新版本 v{} 吗？\n\n• 下载完成后会自动校验文件大小与 SHA-256\n• 校验通过后替换当前程序，旧版本保留为备份（失败会自动还原）\n• 安装完成后不会自动重启，需要你手动关闭并重新打开软件\n• 更新包大小约 {}",
+        "确定要下载并安装新版本 v{} 吗？\n\n• 下载完成后会自动校验文件大小与 SHA-256\n• 校验通过后替换当前程序，旧版本保留为备份（失败会自动还原）\n• 安装完成后不会自动重启，需手动退出并重新打开软件（右键托盘图标→退出软件）\n• 更新包大小约 {}",
         o.latest,
         fmt_size(o.asset_size)
     );
@@ -1049,7 +1046,7 @@ unsafe fn show_update_prompt(st: *mut GuiState, o: &CheckOutcome) {
     let hwnd = (*st).ui.hwnd;
     let date: String = o.published_at.chars().take(10).collect();
     let msg = format!(
-        "发现新版本 v{}（当前版本 v{}）\n\n发布时间：{}\n更新包大小：{}\n\n是否现在下载并安装更新？\n\n• 下载完成后会自动校验文件大小与 SHA-256\n• 安装完成后不会自动重启，需要你手动关闭并重新打开软件\n• 选择「否」不影响使用，之后可随时在主页点击「检查更新」安装",
+        "发现新版本 v{}（当前版本 v{}）\n\n发布时间：{}\n更新包大小：{}\n\n是否现在下载并安装更新？\n\n• 下载完成后会自动校验文件大小与 SHA-256\n• 安装完成后不会自动重启，需手动退出并重新打开软件（右键托盘图标→退出软件）\n• 选择「否」不影响使用，之后可随时在主页点击「检查更新」安装",
         o.latest,
         o.current,
         if date.is_empty() { "未知" } else { &date },
@@ -1135,10 +1132,6 @@ unsafe fn on_update_event(st: *mut GuiState, ev: UiEvent) {
     match ev {
         UiEvent::CheckDone(res, is_auto) => {
             (*st).checking = false;
-            if is_auto {
-                // 记录自动检查时间：无论成功与否，24 小时内不再自动检查
-                update::mark_auto_check(&(*st).data_dir);
-            }
             let outcome = match res {
                 Ok(o) => o,
                 Err(e) => CheckOutcome {
@@ -1604,7 +1597,7 @@ pub fn run(base_port: u16, data_dir_arg: Option<PathBuf>) {
             focus_select(hwnd, ID_LOGIN_PWD);
         }
 
-        // 登录之前：打开登录窗口后，按节流规则在后台自动检查一次更新
+        // 登录之前：打开登录窗口后，每次启动都在后台自动检查一次更新
         // （不阻塞登录；发现新版本会弹窗询问是否更新；离线/更新源不可达时静默跳过）
         maybe_auto_check(st);
 

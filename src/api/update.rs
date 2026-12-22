@@ -1,7 +1,8 @@
 //! 版本信息与手动升级模块
 //!
 //! 设计原则：
-//! - 完全离线可用：启动与核心功能不依赖任何联网操作；本模块所有网络请求仅在用户手动点击「检查更新 / 下载并安装」时发生
+//! - 完全离线可用：启动与核心功能不依赖任何联网操作；除桌面界面启动时（登录前）在后台静默查询一次版本外，
+//!   所有网络请求仅在用户手动点击或确认后发生；离线或更新源不可达时静默跳过，不阻断启动
 //! - 不后台自动升级、不自动安装、不强制重启；升级必须由用户确认后执行
 //! - 下载后校验 SHA-256；安装时先备份旧版本，任何一步失败都回滚或保持当前版本可用
 //! - 更新源不可达时返回 available=false 的友好提示，不影响其他接口
@@ -569,38 +570,4 @@ pub fn cleanup_old_backup(exe_dir: &std::path::Path) {
     if p.exists() {
         let _ = std::fs::remove_file(p);
     }
-}
-
-// ==================== 自动检查的节流状态（仅由桌面界面在登录成功后调用） ====================
-
-/// 自动检查间隔：登录后最多每 24 小时自动检查一次（手动「检查更新」不受此限制）
-const AUTO_CHECK_INTERVAL_SECS: u64 = 24 * 3600;
-const AUTO_CHECK_STATE_FILE: &str = "update_state.json";
-
-fn unix_now() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
-
-/// 是否该在登录后自动检查一次更新：从未检查过，或距上次自动检查已满 24 小时
-pub fn auto_check_due(data_dir: &std::path::Path) -> bool {
-    let path = data_dir.join(AUTO_CHECK_STATE_FILE);
-    let Ok(text) = std::fs::read_to_string(&path) else {
-        return true;
-    };
-    let Ok(v) = serde_json::from_str::<Value>(&text) else {
-        return true;
-    };
-    let last = v.get("lastAutoCheck").and_then(|x| x.as_u64()).unwrap_or(0);
-    let now = unix_now();
-    now < last || now.saturating_sub(last) >= AUTO_CHECK_INTERVAL_SECS
-}
-
-/// 记录本次自动检查的时间（写入失败不影响任何功能）
-pub fn mark_auto_check(data_dir: &std::path::Path) {
-    let path = data_dir.join(AUTO_CHECK_STATE_FILE);
-    let body = json!({ "lastAutoCheck": unix_now() }).to_string();
-    let _ = std::fs::write(path, body);
 }

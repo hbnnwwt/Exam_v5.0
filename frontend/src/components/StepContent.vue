@@ -36,7 +36,7 @@
       <div v-if="examStore.professionalQuestion" class="question-display">
         <div class="question-content" v-html="renderQuestion(examStore.professionalQuestion)"></div>
         <!-- 添加查看/重新抽取按钮 -->
-        <button @click="openProfessionalQuestion" class="select-btn" style="margin-top: 10px;">
+        <button @click="viewDrawnProfessionalQuestion" class="select-btn" style="margin-top: 10px;">
           查看题目
         </button>
       </div>
@@ -215,7 +215,7 @@
           <div class="modal-footer">
             <!-- 抽取/确定按钮 -->
             <button
-              v-if="!selectedQuestionId"
+              v-if="!selectedQuestionId && !isLockedProfessionalView"
               @click="startDraw"
               :disabled="availableCount === 0 || isDrawing"
               class="draw-btn"
@@ -346,12 +346,54 @@ const modalTitle = computed(() => {
     return '翻译题目抽取'
   }
   const subject = subjects.value.find(s => s.code === selectedSubject.value)
-  return `专业题目抽取 - ${subject?.name || ''}`
+  return `专业题目抽取 - ${subject?.name || selectedSubject.value || ''}`
 })
 
 const selectedSubjectName = computed(() => {
   return subjects.value.find(s => s.code === selectedSubject.value)?.name || ''
 })
+
+// 已抽取专业题目后，锁定原科目，禁止更换科目或重复抽题
+const hasDrawnProfessionalQuestion = computed(() => {
+  return Boolean(examStore.professionalQuestion || examStore.currentProfessionalQuestionId)
+})
+
+const isLockedProfessionalView = computed(() => {
+  return currentQuestionType.value === 'professional' && hasDrawnProfessionalQuestion.value
+})
+
+// 解析当前考生已抽取专业题目对应的科目
+const resolveDrawnProfessionalSubject = async () => {
+  if (examStore.currentProfessionalSubject) {
+    return examStore.currentProfessionalSubject
+  }
+  if (examStore.currentProfessionalQuestionId) {
+    try {
+      const response = await api.get(`/exam-api/questions/professional/id/${examStore.currentProfessionalQuestionId}`)
+      if (response.success && response.data?.subject) {
+        examStore.currentProfessionalSubject = response.data.subject
+        return response.data.subject
+      }
+    } catch (error) {
+      console.error('获取已抽专业题目科目失败:', error)
+    }
+  }
+  if (selectedSubject.value) {
+    return selectedSubject.value
+  }
+  return examStore.currentStudentInfo?.professionalSubject || ''
+}
+
+// 查看已抽取的专业题目：锁定原科目，直接进入题目列表，不再弹出科目选择
+const viewDrawnProfessionalQuestion = async () => {
+  const lockedSubject = await resolveDrawnProfessionalSubject()
+  if (!lockedSubject) {
+    toast.warning('无法确定当前考生的专业科目，请刷新页面后重试')
+    return
+  }
+  selectedSubject.value = lockedSubject
+  await openQuestionSelection('professional')
+}
 
 // 科目选择
 // 关闭科目选择弹窗
@@ -361,14 +403,23 @@ const closeSubjectModal = () => {
 }
 
 // 确认科目选择
-const confirmSubject = () => {
+const confirmSubject = async () => {
   if (!selectedSubject.value) return
+  if (hasDrawnProfessionalQuestion.value) {
+    showSubjectModal.value = false
+    await viewDrawnProfessionalQuestion()
+    return
+  }
   showSubjectModal.value = false
   openQuestionSelection('professional')
 }
 
 // 打开专业题抽题 - 触发科目选择弹窗
 const openProfessionalQuestion = async () => {
+  if (hasDrawnProfessionalQuestion.value) {
+    await viewDrawnProfessionalQuestion()
+    return
+  }
   selectedSubject.value = ''
   await loadSubjects()
   showSubjectModal.value = true
@@ -386,6 +437,7 @@ const openQuestionSelection = async (type) => {
   showQuestionModal.value = true
   loading.value = true
   isDrawing.value = false  // 重置抽取状态
+  selectedQuestionId.value = null
 
   try {
     let url = `/exam-api/questions/${type}`
@@ -461,6 +513,12 @@ const closeImagePreview = () => {
 
 // 开始抽取 - 转圈动画版（参考旧版 + 速度递增 + 弹跳效果）
 const startDraw = async () => {
+  if (currentQuestionType.value === 'professional' && hasDrawnProfessionalQuestion.value) {
+    toast.warning('专业题目已抽取，不能重复抽取或更换科目')
+    closeModal()
+    return
+  }
+
   const availableQuestions = questions.value.filter(q => !q.is_used)
   if (availableQuestions.length === 0) {
     toast.warning('没有可用的题目')
@@ -526,6 +584,7 @@ const startDraw = async () => {
     } else {
       examStore.professionalQuestion = questionContent
       examStore.currentProfessionalQuestionId = selectedQuestion.id
+      examStore.currentProfessionalSubject = selectedSubject.value
     }
 
     // 保存题目ID到后端

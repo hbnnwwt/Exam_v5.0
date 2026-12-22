@@ -27,6 +27,7 @@ export const useExamStore = defineStore('exam', {
     professionalQuestion: null,
     currentTranslationQuestionId: null,
     currentProfessionalQuestionId: null,
+    currentProfessionalSubject: '',
     
     // 已使用题目ID列表
     usedQuestionIds: [],
@@ -98,6 +99,7 @@ export const useExamStore = defineStore('exam', {
         const response = await api.get(`/exam-api/students/${studentNumber}`)
         if (response.success) {
           this.currentStudentInfo = response.data
+          this.currentProfessionalSubject = ''
         }
       } catch (error) {
         console.error('获取学生信息失败:', error)
@@ -178,6 +180,7 @@ export const useExamStore = defineStore('exam', {
           this.timer.isRunning = false
           this.currentTranslationQuestionId = data.translationQuestionId
           this.currentProfessionalQuestionId = data.professionalQuestionId
+          this.currentProfessionalSubject = data.professionalSubject || ''
           this.usedQuestionIds = data.usedQuestionIds || []
           this.examStatus = data.examStatus || 'in_progress'
           this.isReset = false  // 恢复进度后清除重置标志
@@ -215,6 +218,7 @@ export const useExamStore = defineStore('exam', {
           }
           this.currentStep = 1
           this.examStatus = 'ready'
+          this.currentProfessionalSubject = ''
           return false
         } else {
           // 数据库没有进度记录时，清空前端状态，防止自动保存创建新记录
@@ -229,6 +233,7 @@ export const useExamStore = defineStore('exam', {
           this.professionalQuestion = null
           this.currentTranslationQuestionId = null
           this.currentProfessionalQuestionId = null
+          this.currentProfessionalSubject = ''
           this.usedQuestionIds = []
           return false
         }
@@ -249,6 +254,9 @@ export const useExamStore = defineStore('exam', {
             this.translationQuestion = content
           } else {
             this.professionalQuestion = content
+            if (response.data.subject) {
+              this.currentProfessionalSubject = response.data.subject
+            }
           }
         }
       } catch (error) {
@@ -277,6 +285,7 @@ export const useExamStore = defineStore('exam', {
           this.professionalQuestion = null
           this.currentTranslationQuestionId = null
           this.currentProfessionalQuestionId = null
+          this.currentProfessionalSubject = ''
           this.usedQuestionIds = []
           this.isReset = true  // 设置重置标志，防止 beforeUnload 保存
 

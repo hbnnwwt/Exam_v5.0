@@ -4,7 +4,7 @@ use crate::resp::{bad_request, fail, not_found, ok, ok_msg, server_error};
 use axum::extract::{Path, Query, State};
 use axum::response::Response;
 use rand::seq::SliceRandom;
-use rusqlite::Row;
+use rusqlite::{OptionalExtension, Row};
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 
@@ -137,6 +137,39 @@ pub async fn random_question(
         return bad_request("无效的题目类型");
     }
     let conn = state.conn();
+    if qtype == "professional" {
+        // 当前考生已抽取专业题目后，禁止重复抽题或切换科目
+        let student_pq: Option<i64> = conn
+            .query_row(
+                "SELECT professional_question_id FROM students WHERE exam_status != 'completed' ORDER BY CAST(student_number AS INTEGER) DESC LIMIT 1",
+                [],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()
+            .unwrap_or(None)
+            .flatten();
+        if student_pq.is_some() {
+            return fail(
+                axum::http::StatusCode::CONFLICT,
+                "当前考生已抽取专业题目，不能重复抽取或更换科目",
+            );
+        }
+        let record_pq: Option<i64> = conn
+            .query_row(
+                "SELECT professional_question_id FROM exam_records WHERE exam_status != 'completed' ORDER BY updated_at DESC LIMIT 1",
+                [],
+                |r| r.get::<_, Option<i64>>(0),
+            )
+            .optional()
+            .unwrap_or(None)
+            .flatten();
+        if record_pq.is_some() {
+            return fail(
+                axum::http::StatusCode::CONFLICT,
+                "当前考生已抽取专业题目，不能重复抽取或更换科目",
+            );
+        }
+    }
     let result: Result<Vec<Value>, rusqlite::Error> = (|| {
         if qtype == "translation" {
             let mut stmt = conn.prepare(

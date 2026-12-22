@@ -529,6 +529,7 @@ const nextStudent = async () => {
     examStore.professionalQuestion = null
     examStore.currentTranslationQuestionId = null
     examStore.currentProfessionalQuestionId = null
+    examStore.currentProfessionalSubject = ''
     examStore.usedQuestionIds = []
     examStore.isReset = false
 

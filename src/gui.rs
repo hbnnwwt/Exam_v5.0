@@ -18,8 +18,9 @@ use std::path::PathBuf;
 
 use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateFontW, GetDC, GetDeviceCaps, GetStockObject, ReleaseDC, SetBkMode, SetTextColor, HBRUSH,
-    HFONT, HGDIOBJ, CLEARTYPE_QUALITY, DEFAULT_CHARSET, LOGPIXELSX, NULL_BRUSH,
+    CreateFontW, GetDC, GetDeviceCaps, GetSysColor, GetSysColorBrush, ReleaseDC, SetBkColor,
+    SetBkMode, SetTextColor, HBRUSH, HFONT, HGDIOBJ, CLEARTYPE_QUALITY, DEFAULT_CHARSET,
+    LOGPIXELSX,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Controls::{
@@ -203,6 +204,8 @@ const ID_UPD_INSTALL: i32 = 4006;
 const ID_UPD_MANUAL: i32 = 4007;
 const ID_UPD_CHECK: i32 = 4008;
 const ID_UPD_BACK: i32 = 4009;
+const ID_UPD_PROGRESS: i32 = 4010;
+const ID_UPD_PROGRESS_TXT: i32 = 4011;
 const UPDATE_IDS: &[i32] = &[
     ID_UPD_TITLE,
     ID_UPD_CURRENT,
@@ -212,7 +215,16 @@ const UPDATE_IDS: &[i32] = &[
     ID_UPD_MANUAL,
     ID_UPD_CHECK,
     ID_UPD_BACK,
+    ID_UPD_PROGRESS,
+    ID_UPD_PROGRESS_TXT,
 ];
+
+/// 进度条控件样式与消息（msctls_progress32）
+const PBS_SMOOTH_U: u32 = 0x0000_0001;
+const PBM_SETPOS_U: u32 = 0x0402;
+const PBM_SETRANGE32_U: u32 = 0x0406;
+/// InitCommonControlsEx 进度条控件标志
+const ICC_PROGRESS_CLASS_U: u32 = 0x0000_0020;
 
 /// 后台更新线程投递给 UI 线程的事件
 enum UiEvent {
@@ -220,6 +232,8 @@ enum UiEvent {
     CheckDone(Result<CheckOutcome, String>, bool),
     /// 下载阶段的进度文字（下载完成、开始安装等）
     InstallProgress(String),
+    /// 下载进度更新（已下载/总大小/平均速度）
+    DownloadProgress(update::DownloadProgress),
     /// 下载并安装结束：Ok(新版本号) / Err(失败原因)
     InstallDone(Result<String, String>),
 }
@@ -262,6 +276,10 @@ struct GuiState {
     outcome: Option<CheckOutcome>,
     /// 最近一次下载/安装更新的失败原因（成功后清空）
     update_err: Option<String>,
+    /// 当前下载进度（下载中 Some，开始前/结束后清空）
+    progress: Option<update::DownloadProgress>,
+    /// 下载完成后的阶段提示（如「正在安装…」）
+    stage_msg: Option<String>,
     /// 托盘图标是否已添加到右下角通知区域
     tray_added: bool,
     /// 托盘 / 窗口小图标句柄（学校校徽）
@@ -358,6 +376,31 @@ impl Ui {
             SendMessageW(hwnd, EM_SETLIMITTEXT, max_chars, 0);
             let margin = (self.px(5) & 0xFFFF) | ((self.px(5) & 0xFFFF) << 16);
             SendMessageW(hwnd, EM_SETMARGINS, 0x3 /* EC_LEFTMARGIN|EC_RIGHTMARGIN */, margin as isize);
+        }
+        hwnd
+    }
+
+    /// 进度条控件（msctls_progress32）：取值范围 0–1000，便于显示到 0.1%
+    unsafe fn make_progress(&mut self, id: i32, x: i32, y: i32, w: i32, h: i32) -> HWND {
+        let cls = wide("msctls_progress32");
+        let txt = wide("");
+        let hwnd = CreateWindowExW(
+            0,
+            cls.as_ptr(),
+            txt.as_ptr(),
+            WS_CHILD | WS_VISIBLE | PBS_SMOOTH_U,
+            self.px(x),
+            self.px(y),
+            self.px(w),
+            self.px(h),
+            self.hwnd,
+            id as usize as *mut c_void,
+            self.hinst,
+            std::ptr::null(),
+        );
+        if !hwnd.is_null() {
+            SendMessageW(hwnd, PBM_SETRANGE32_U, 0, 1000);
+            SendMessageW(hwnd, PBM_SETPOS_U, 0, 0);
         }
         hwnd
     }
@@ -717,17 +760,30 @@ unsafe fn build_ui(st: *mut GuiState) {
         40,
         84,
         480,
-        80,
+        62,
         body,
         SS_NOPREFIX,
         Some(COLOR_GRAY),
     );
-    ui.make_notes_edit(ID_UPD_INFO, 40, 152, 480, 156);
     // 更新详情与更新说明统一放在只读多行框内（自带滚动条，文字换行不会与按钮重叠）
-    ui.make_button(ID_UPD_INSTALL, "下载并安装此更新", 40, 316, 220, 38, true, body);
-    ui.make_button(ID_UPD_MANUAL, "前往 GitHub 手动下载", 272, 316, 248, 38, false, body);
-    ui.make_button(ID_UPD_CHECK, "重新检查更新", 40, 362, 150, 36, false, body);
-    ui.make_button(ID_UPD_BACK, "返回", 398, 362, 122, 36, false, body);
+    ui.make_notes_edit(ID_UPD_INFO, 40, 148, 480, 102);
+    // 下载进度条 + 进度明细（仅在下载/安装/已安装时显示，平时隐藏）
+    ui.make_progress(ID_UPD_PROGRESS, 40, 258, 480, 18);
+    ui.make_static(
+        ID_UPD_PROGRESS_TXT,
+        "",
+        40,
+        280,
+        480,
+        20,
+        small,
+        SS_NOPREFIX,
+        Some(COLOR_ACCENT),
+    );
+    ui.make_button(ID_UPD_INSTALL, "下载并安装此更新", 40, 306, 220, 36, true, body);
+    ui.make_button(ID_UPD_MANUAL, "前往 GitHub 手动下载", 272, 306, 248, 36, false, body);
+    ui.make_button(ID_UPD_CHECK, "重新检查更新", 40, 352, 150, 36, false, body);
+    ui.make_button(ID_UPD_BACK, "返回", 398, 352, 122, 36, false, body);
 }
 
 // ==================== 按钮业务逻辑 ====================
@@ -909,6 +965,48 @@ fn build_info_text(o: &CheckOutcome) -> String {
     s
 }
 
+/// 根据当前下载/安装状态刷新进度条与进度明细文字（非下载/安装阶段隐藏）
+unsafe fn refresh_progress_ui(st: *mut GuiState) {
+    let hwnd = (*st).ui.hwnd;
+    let show = (*st).installing || (*st).installed;
+    set_visible(hwnd, ID_UPD_PROGRESS, show);
+    set_visible(hwnd, ID_UPD_PROGRESS_TXT, show);
+    if !show {
+        return;
+    }
+    let (permille, txt, color) = if (*st).installed {
+        (1000u32, "安装完成（100%），退出软件后重新打开即可生效".to_string(), COLOR_OK)
+    } else if let Some(msg) = (*st).stage_msg.clone() {
+        (1000u32, msg, COLOR_ACCENT)
+    } else if let Some(p) = (*st).progress.clone() {
+        let permille = if p.total > 0 {
+            ((p.downloaded.min(p.total) * 1000) / p.total) as u32
+        } else {
+            0
+        };
+        let pct = permille / 10;
+        let txt = if p.total > 0 {
+            format!(
+                "已下载 {} / {}（{}%），平均速度 {}/s",
+                fmt_size(p.downloaded),
+                fmt_size(p.total),
+                pct,
+                fmt_size(p.speed_bps)
+            )
+        } else {
+            format!("已下载 {}，平均速度 {}/s", fmt_size(p.downloaded), fmt_size(p.speed_bps))
+        };
+        (permille, txt, COLOR_ACCENT)
+    } else {
+        (0u32, String::new(), COLOR_GRAY)
+    };
+    let bar = GetDlgItem(hwnd, ID_UPD_PROGRESS);
+    if !bar.is_null() {
+        SendMessageW(bar, PBM_SETPOS_U, permille as usize, 0);
+    }
+    set_label_color(st, ID_UPD_PROGRESS_TXT, &txt, color);
+}
+
 /// 根据当前状态刷新「检查更新」页：状态文字、更新详情框与按钮可用性
 unsafe fn refresh_update_ui(st: *mut GuiState) {
     let hwnd = (*st).ui.hwnd;
@@ -987,6 +1085,7 @@ unsafe fn refresh_update_ui(st: *mut GuiState) {
     set_enabled(hwnd, ID_UPD_BACK, !installing);
     set_enabled(hwnd, ID_UPD_INSTALL, has_update && !busy && !installed);
     set_enabled(hwnd, ID_UPD_MANUAL, can_manual && !installed);
+    refresh_progress_ui(st);
 }
 
 /// 触发一次后台检查更新（启动时的自动检查或用户手动点击调用；失败不影响其它功能）
@@ -1103,10 +1202,16 @@ unsafe fn begin_install(st: *mut GuiState, o: &CheckOutcome) {
     let hwnd = (*st).ui.hwnd;
     (*st).installing = true;
     (*st).update_err = None;
+    (*st).progress = Some(update::DownloadProgress {
+        downloaded: 0,
+        total: o.asset_size,
+        speed_bps: 0,
+    });
+    (*st).stage_msg = None;
     set_label_color(
         st,
         ID_UPD_STATUS,
-        &format!("正在下载更新包（约 {}），请稍候…", fmt_size(o.asset_size)),
+        &format!("正在连接更新源并下载更新包（约 {}），请稍候…", fmt_size(o.asset_size)),
         COLOR_ACCENT,
     );
     refresh_update_ui(st);
@@ -1115,21 +1220,26 @@ unsafe fn begin_install(st: *mut GuiState, o: &CheckOutcome) {
     std::thread::spawn(move || {
         let h = hwnd_val as HWND;
         let res: Result<String, String> = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(rt) => match rt.block_on(update::download_update_impl()) {
-                Ok(d) => {
-                    unsafe {
-                        post_event(
-                            h,
-                            UiEvent::InstallProgress(format!("更新包已下载并通过校验（{}），正在安装…", fmt_size(d.size as u64))),
-                        )
-                    };
-                    match update::install_update_impl() {
-                        Ok(v) => Ok(v),
-                        Err((_, msg)) => Err(msg),
+            Ok(rt) => {
+                let dl = rt.block_on(update::download_update_with_progress(|p| unsafe {
+                    post_event(hwnd_val as HWND, UiEvent::DownloadProgress(p));
+                }));
+                match dl {
+                    Ok(d) => {
+                        unsafe {
+                            post_event(
+                                h,
+                                UiEvent::InstallProgress(format!("更新包已下载并通过校验（{}），正在安装…", fmt_size(d.size as u64))),
+                            )
+                        };
+                        match update::install_update_impl() {
+                            Ok(v) => Ok(v),
+                            Err((_, msg)) => Err(msg),
+                        }
                     }
+                    Err((_, msg)) => Err(msg),
                 }
-                Err((_, msg)) => Err(msg),
-            },
+            }
             Err(e) => Err(format!("初始化下载线程失败：{}", e)),
         };
         unsafe { post_event(h, UiEvent::InstallDone(res)) };
@@ -1182,12 +1292,35 @@ unsafe fn on_update_event(st: *mut GuiState, ev: UiEvent) {
                 }
             }
         }
+        UiEvent::DownloadProgress(p) => {
+            let pct = if p.total > 0 {
+                (p.downloaded.min(p.total) * 100 / p.total) as u32
+            } else {
+                0
+            };
+            let status = if p.total > 0 {
+                format!(
+                    "正在下载更新包 {}%（{} / {}），请稍候…",
+                    pct,
+                    fmt_size(p.downloaded),
+                    fmt_size(p.total)
+                )
+            } else {
+                format!("正在下载更新包（已下载 {}），请稍候…", fmt_size(p.downloaded))
+            };
+            (*st).progress = Some(p);
+            set_label_color(st, ID_UPD_STATUS, &status, COLOR_ACCENT);
+            refresh_progress_ui(st);
+        }
         UiEvent::InstallProgress(msg) => {
+            (*st).stage_msg = Some(msg.clone());
             set_label_color(st, ID_UPD_STATUS, &msg, COLOR_ACCENT);
             refresh_update_ui(st);
         }
         UiEvent::InstallDone(res) => {
             (*st).installing = false;
+            (*st).progress = None;
+            (*st).stage_msg = None;
             match res {
                 Ok(_ver) => {
                     (*st).installed = true;
@@ -1455,8 +1588,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 if let Some(&color) = (*ptr).ui.colors.get(&(hctl as isize)) {
                     let hdc = wparam as *mut c_void; // HDC
                     SetTextColor(hdc, color);
-                    SetBkMode(hdc, 1 /* TRANSPARENT */);
-                    return GetStockObject(NULL_BRUSH) as HGDIOBJ as LRESULT;
+                    // 用不透明的窗口底色重绘，保证频繁刷新文字（如下载进度）时不会残留上一次的旧文字
+                    SetBkColor(hdc, GetSysColor(COLOR_BTNFACE));
+                    SetBkMode(hdc, 2 /* OPAQUE */);
+                    return GetSysColorBrush(COLOR_BTNFACE) as HGDIOBJ as LRESULT;
                 }
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -1524,7 +1659,7 @@ pub fn run(base_port: u16, data_dir_arg: Option<PathBuf>) {
         let _ = SetProcessDPIAware();
         let icc = INITCOMMONCONTROLSEX {
             dwSize: std::mem::size_of::<INITCOMMONCONTROLSEX>() as u32,
-            dwICC: ICC_STANDARD_CLASSES,
+            dwICC: ICC_STANDARD_CLASSES | ICC_PROGRESS_CLASS_U,
         };
         let _ = InitCommonControlsEx(&icc);
 
@@ -1582,6 +1717,8 @@ pub fn run(base_port: u16, data_dir_arg: Option<PathBuf>) {
             installed: false,
             outcome: None,
             update_err: None,
+            progress: None,
+            stage_msg: None,
             tray_added: false,
             tray_icon: std::ptr::null_mut(),
             big_icon: std::ptr::null_mut(),

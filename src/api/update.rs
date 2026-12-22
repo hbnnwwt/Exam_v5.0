@@ -366,8 +366,27 @@ pub struct DownloadOutcome {
     pub verified: bool,
 }
 
-/// 下载更新包并校验（错误用 `(是否请求错误, 说明)` 表示：true → HTTP 400，false → HTTP 500）
+/// 更新包下载进度（供桌面界面实时显示进度条）
+#[derive(Clone, Debug)]
+pub struct DownloadProgress {
+    /// 已下载字节数
+    pub downloaded: u64,
+    /// 更新包总字节数（未知时为 0）
+    pub total: u64,
+    /// 从开始下载到目前的平均速度（字节/秒）
+    pub speed_bps: u64,
+}
+
+/// 下载更新包并校验（供 HTTP 接口使用，不报告进度；错误用 `(是否请求错误, 说明)` 表示：true → HTTP 400，false → HTTP 500）
 pub async fn download_update_impl() -> Result<DownloadOutcome, (bool, String)> {
+    download_update_with_progress(|_| {}).await
+}
+
+/// 下载更新包并校验，同时通过 `on_progress` 回调分片报告下载进度（断点不续传，失败时自动换下一个镜像重试）
+pub async fn download_update_with_progress<F>(mut on_progress: F) -> Result<DownloadOutcome, (bool, String)>
+where
+    F: FnMut(DownloadProgress),
+{
     // 优先用刚才检查到的版本信息；缓存过期则重新查询（仍然是用户手动触发的流程）
     let info = match cached_release() {
         Some(i) => i,
@@ -396,7 +415,7 @@ pub async fn download_update_impl() -> Result<DownloadOutcome, (bool, String)> {
 
     let client = match reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(240))
+        .timeout(Duration::from_secs(900))
         .build()
     {
         Ok(c) => c,
@@ -406,7 +425,7 @@ pub async fn download_update_impl() -> Result<DownloadOutcome, (bool, String)> {
     let mut last_err = String::from("unknown error");
     for url in download_candidates(&info.download_url) {
         let _ = std::fs::remove_file(&partial);
-        let resp = match client
+        let mut resp = match client
             .get(&url)
             .header("User-Agent", format!("ExamSystem/{}", CURRENT_VERSION))
             .send()
@@ -422,13 +441,53 @@ pub async fn download_update_impl() -> Result<DownloadOutcome, (bool, String)> {
             last_err = format!("HTTP {}", resp.status().as_u16());
             continue;
         }
-        let bytes = match resp.bytes().await {
-            Ok(b) => b,
-            Err(e) => {
-                last_err = format!("下载中断: {}", short_err(&e.to_string()));
-                continue;
-            }
+        // 总大小优先取发布信息里的附件大小（经镜像下载时 Content-Length 可能缺失）
+        let total = if info.asset_size > 0 {
+            info.asset_size
+        } else {
+            resp.content_length().unwrap_or(0)
         };
+        on_progress(DownloadProgress {
+            downloaded: 0,
+            total,
+            speed_bps: 0,
+        });
+        // 边收边报进度（约每 100ms 回报一次，避免刷屏），而不是等整个文件下完
+        let mut bytes: Vec<u8> = Vec::with_capacity(total.min(64 * 1024 * 1024) as usize);
+        let started = std::time::Instant::now();
+        let mut last_emit = std::time::Instant::now();
+        let mut interrupted: Option<String> = None;
+        loop {
+            match resp.chunk().await {
+                Ok(Some(chunk)) => {
+                    bytes.extend_from_slice(&chunk);
+                    let downloaded = bytes.len() as u64;
+                    if last_emit.elapsed() >= Duration::from_millis(100) {
+                        let elapsed = started.elapsed().as_secs_f64();
+                        let speed = if elapsed > 0.05 {
+                            (downloaded as f64 / elapsed) as u64
+                        } else {
+                            0
+                        };
+                        on_progress(DownloadProgress {
+                            downloaded,
+                            total,
+                            speed_bps: speed,
+                        });
+                        last_emit = std::time::Instant::now();
+                    }
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    interrupted = Some(format!("下载中断: {}", short_err(&e.to_string())));
+                    break;
+                }
+            }
+        }
+        if let Some(e) = interrupted {
+            last_err = e;
+            continue;
+        }
         if bytes.is_empty() {
             last_err = "下载内容为空".to_string();
             continue;

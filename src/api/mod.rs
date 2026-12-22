@@ -5,6 +5,7 @@ pub mod exam_flow;
 pub mod exam_questions;
 pub mod export;
 pub mod students;
+pub mod update;
 pub mod upload;
 
 use crate::embed::{BackendAssets, DistAssets, DocsAssets};
@@ -230,6 +231,11 @@ pub fn build_router(state: SharedState) -> Router {
         .route("/export-api/bundle", get(export::bundle))
         .route("/export-api/html", get(export::export_html))
         .route("/export-api/pdf", get(export::export_pdf))
+        // ---------- 版本与手动升级（全部为用户手动触发；不参与启动/核心流程） ----------
+        .route("/api/system/version", get(update::version))
+        .route("/api/system/check-update", get(update::check_update))
+        .route("/api/system/download-update", post(update::download_update))
+        .route("/api/system/install-update", post(update::install_update))
         // ---------- 静态资源 ----------
         .route("/uploads/{*path}", get(serve_uploads))
         .route("/docs", get(serve_docs_root))

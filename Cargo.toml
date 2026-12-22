@@ -1,6 +1,6 @@
 [package]
 name = "exam-system"
-version = "5.0.1"
+version = "5.1.0"
 edition = "2021"
 description = "研究生复试系统 - Rust 轻量版"
 
@@ -27,6 +27,7 @@ open = "5"
 flate2 = "1"
 ttf-parser = "0.25"
 subsetter = "0.2"
+sha2 = "0.10"
 
 [profile.release]
 opt-level = "z"

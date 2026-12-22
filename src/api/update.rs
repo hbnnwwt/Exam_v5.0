@@ -1,0 +1,472 @@
+//! 版本信息与手动升级模块
+//!
+//! 设计原则：
+//! - 完全离线可用：启动与核心功能不依赖任何联网操作；本模块所有网络请求仅在用户手动点击「检查更新 / 下载并安装」时发生
+//! - 不后台自动升级、不自动安装、不强制重启；升级必须由用户确认后执行
+//! - 下载后校验 SHA-256；安装时先备份旧版本，任何一步失败都回滚或保持当前版本可用
+//! - 更新源不可达时返回 available=false 的友好提示，不影响其他接口
+
+use crate::resp::{bad_request, now_iso, ok, ok_msg, server_error};
+use axum::extract::State;
+use axum::response::Response;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use super::SharedState;
+
+/// 当前程序版本（编译期写入）
+pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+const GITHUB_API_DEFAULT: &str = "https://api.github.com";
+const RELEASES_PATH: &str = "/repos/hbnnwwt/Exam_v5.0/releases?per_page=30";
+const ASSET_NAME: &str = "ExamSystem.exe";
+/// 国内可用的 GitHub 加速镜像（仅作为直连失败后的兜底，可通过环境变量 EXAM_UPDATE_PROXIES 覆盖）
+const DEFAULT_PROXIES: [&str; 2] = ["https://gh-proxy.com/", "https://ghproxy.net/"];
+/// 下载到 exe 同目录的待安装文件（与 exe 同盘，保证 rename 原子性）
+const STAGING_NAME: &str = "ExamSystem.update.exe";
+/// 安装时旧版本备份（新版本启动成功后会清理；若需回滚可手动改名回来）
+const BACKUP_NAME: &str = "ExamSystem.old.exe";
+
+#[derive(Clone, Debug)]
+struct ReleaseInfo {
+    version: String,
+    tag: String,
+    name: String,
+    notes: String,
+    published_at: String,
+    html_url: String,
+    asset_size: u64,
+    download_url: String,
+    /// 期望的 SHA-256（小写十六进制，可能为空表示发布方未提供摘要）
+    sha256: String,
+}
+
+#[derive(Clone)]
+struct CachedRelease {
+    info: ReleaseInfo,
+    checked_at: std::time::Instant,
+}
+
+static CACHE: Mutex<Option<CachedRelease>> = Mutex::new(None);
+const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+
+fn update_api_url() -> String {
+    match std::env::var("EXAM_UPDATE_API") {
+        Ok(v) if !v.trim().is_empty() => format!("{}{}", v.trim().trim_end_matches('/'), RELEASES_PATH),
+        _ => format!("{}{}", GITHUB_API_DEFAULT, RELEASES_PATH),
+    }
+}
+
+fn update_proxies() -> Vec<String> {
+    match std::env::var("EXAM_UPDATE_PROXIES") {
+        Ok(v) => v
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .map(|s| if s.ends_with('/') { s } else { format!("{}/", s) })
+            .collect(),
+        Err(_) => {
+            // 仅在未自定义更新源时启用默认镜像
+            if std::env::var("EXAM_UPDATE_API").ok().filter(|s| !s.trim().is_empty()).is_some() {
+                Vec::new()
+            } else {
+                DEFAULT_PROXIES.iter().map(|s| s.to_string()).collect()
+            }
+        }
+    }
+}
+
+fn short_err(e: &str) -> String {
+    let t: String = e.chars().take(160).collect();
+    t.replace(['\r', '\n'], " ")
+}
+
+/// 从 tag（如 "rust-v5.0.1"）中解析数字版本 (major, minor, patch)
+fn parse_version(s: &str) -> Option<(u64, u64, u64)> {
+    let start = s.find(|c: char| c.is_ascii_digit())?;
+    let tail = &s[start..];
+    let mut nums = tail
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|x| !x.is_empty())
+        .map(|x| x.parse::<u64>().unwrap_or(0));
+    let a = nums.next()?;
+    let b = nums.next().unwrap_or(0);
+    let c = nums.next().unwrap_or(0);
+    Some((a, b, c))
+}
+
+fn hex(bytes: &[u8]) -> String {
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        s.push_str(&format!("{:02x}", b));
+    }
+    s
+}
+
+fn sha256_bytes(bytes: &[u8]) -> String {
+    let mut h = Sha256::new();
+    h.update(bytes);
+    hex(&h.finalize())
+}
+
+fn sha256_file(path: &std::path::Path) -> std::io::Result<String> {
+    let bytes = std::fs::read(path)?;
+    Ok(sha256_bytes(&bytes))
+}
+
+// ==================== 查询最新版本 ====================
+
+async fn fetch_latest_release() -> Result<(ReleaseInfo, String), String> {
+    let url = update_api_url();
+    let mut urls: Vec<(String, &'static str)> = vec![(url.clone(), "direct")];
+    for p in update_proxies() {
+        urls.push((format!("{}{}", p, url), "mirror"));
+    }
+
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| short_err(&e.to_string()))?;
+
+    let mut last_err = String::from("unknown error");
+    for (u, kind) in urls {
+        let resp = match client
+            .get(&u)
+            .header("User-Agent", format!("ExamSystem/{}", CURRENT_VERSION))
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = short_err(&e.to_string());
+                continue;
+            }
+        };
+        if !resp.status().is_success() {
+            last_err = format!("HTTP {}", resp.status().as_u16());
+            continue;
+        }
+        let list: Value = match resp.json().await {
+            Ok(v) => v,
+            Err(e) => {
+                last_err = format!("响应解析失败: {}", short_err(&e.to_string()));
+                continue;
+            }
+        };
+        if let Some(info) = pick_best_release(&list) {
+            let source = if kind == "direct" { "github".to_string() } else { "mirror".to_string() };
+            return Ok((info, source));
+        }
+        last_err = "未找到可用的发布版本".to_string();
+    }
+    Err(format!("更新源不可达（{}）", last_err))
+}
+
+/// 从 releases 列表中筛选出带 ExamSystem.exe 附件的最高版本
+fn pick_best_release(list: &Value) -> Option<ReleaseInfo> {
+    let arr = list.as_array()?;
+    let mut best: Option<(ReleaseInfo, (u64, u64, u64))> = None;
+    for rel in arr {
+        if rel.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        if rel.get("prerelease").and_then(|v| v.as_bool()).unwrap_or(false) {
+            continue;
+        }
+        let tag = rel.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+        let ver = match parse_version(&tag) {
+            Some(v) => v,
+            None => continue,
+        };
+        let assets = match rel.get("assets").and_then(|v| v.as_array()) {
+            Some(a) => a,
+            None => continue,
+        };
+        let asset = match assets
+            .iter()
+            .find(|a| a.get("name").and_then(|v| v.as_str()) == Some(ASSET_NAME))
+        {
+            Some(a) => a,
+            None => continue,
+        };
+        let digest = asset
+            .get("digest")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim()
+            .trim_start_matches("sha256:")
+            .to_lowercase();
+        let info = ReleaseInfo {
+            version: format!("{}.{}.{}", ver.0, ver.1, ver.2),
+            tag: tag.clone(),
+            name: rel.get("name").and_then(|v| v.as_str()).unwrap_or(&tag).to_string(),
+            notes: rel.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            published_at: rel.get("published_at").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            html_url: rel.get("html_url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            asset_size: asset.get("size").and_then(|v| v.as_u64()).unwrap_or(0),
+            download_url: asset.get("browser_download_url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            sha256: digest,
+        };
+        if info.download_url.is_empty() {
+            continue;
+        }
+        let better = match &best {
+            Some((_, bv)) => ver > *bv,
+            None => true,
+        };
+        if better {
+            best = Some((info, ver));
+        }
+    }
+    best.map(|(i, _)| i)
+}
+
+fn cached_release() -> Option<ReleaseInfo> {
+    let guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    guard.as_ref().and_then(|c| {
+        if c.checked_at.elapsed() <= CACHE_TTL {
+            Some(c.info.clone())
+        } else {
+            None
+        }
+    })
+}
+
+fn store_cached(info: &ReleaseInfo) {
+    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some(CachedRelease { info: info.clone(), checked_at: std::time::Instant::now() });
+}
+
+// ==================== 接口：版本号 ====================
+
+pub async fn version() -> Response {
+    ok(json!({
+        "version": CURRENT_VERSION,
+        "name": "ExamSystem",
+        "product": "研究生复试管理系统 V1.0",
+        "offlineCapable": true,
+    }))
+}
+
+// ==================== 接口：检查更新 ====================
+
+pub async fn check_update() -> Response {
+    match fetch_latest_release().await {
+        Ok((info, source)) => {
+            let has_update = match (parse_version(CURRENT_VERSION), parse_version(&info.version)) {
+                (Some(cur), Some(lat)) => lat > cur,
+                _ => false,
+            };
+            store_cached(&info);
+            ok(json!({
+                "currentVersion": CURRENT_VERSION,
+                "available": true,
+                "hasUpdate": has_update,
+                "latestVersion": info.version,
+                "tag": info.tag,
+                "releaseName": info.name,
+                "releaseNotes": info.notes,
+                "publishedAt": info.published_at,
+                "htmlUrl": info.html_url,
+                "assetName": ASSET_NAME,
+                "assetSize": info.asset_size,
+                "sha256": info.sha256,
+                "source": source,
+                "checkedAt": now_iso(),
+            }))
+        }
+        Err(e) => ok(json!({
+            "currentVersion": CURRENT_VERSION,
+            "available": false,
+            "hasUpdate": false,
+            "reason": format!("当前无法连接更新源（可能离线、被网络限制或更新源暂不可用）：{}", e),
+            "checkedAt": now_iso(),
+        })),
+    }
+}
+
+// ==================== 接口：下载更新包 ====================
+
+fn download_candidates(orig: &str) -> Vec<String> {
+    let mut v = vec![orig.to_string()];
+    for p in update_proxies() {
+        v.push(format!("{}{}", p, orig));
+    }
+    v
+}
+
+pub async fn download_update(State(_state): State<SharedState>) -> Response {
+    // 优先用刚才检查到的版本信息；缓存过期则重新查询（仍然是用户手动触发的流程）
+    let info = match cached_release() {
+        Some(i) => i,
+        None => match fetch_latest_release().await {
+            Ok((i, _)) => {
+                store_cached(&i);
+                i
+            }
+            Err(e) => return bad_request(format!("无法获取版本信息：{}", e)),
+        },
+    };
+
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => return server_error(format!("无法定位当前程序文件：{}", e)),
+    };
+    let dir = match exe.parent() {
+        Some(d) => d.to_path_buf(),
+        None => return server_error("无法定位程序所在目录"),
+    };
+    if std::fs::create_dir_all(&dir).is_err() {
+        return server_error("无法写入程序所在目录");
+    }
+    let staging = dir.join(STAGING_NAME);
+    let partial = dir.join("ExamSystem.update.part");
+
+    let client = match reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(240))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return server_error(format!("初始化下载器失败：{}", e)),
+    };
+
+    let mut last_err = String::from("unknown error");
+    for url in download_candidates(&info.download_url) {
+        let _ = std::fs::remove_file(&partial);
+        let resp = match client
+            .get(&url)
+            .header("User-Agent", format!("ExamSystem/{}", CURRENT_VERSION))
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = short_err(&e.to_string());
+                continue;
+            }
+        };
+        if !resp.status().is_success() {
+            last_err = format!("HTTP {}", resp.status().as_u16());
+            continue;
+        }
+        let bytes = match resp.bytes().await {
+            Ok(b) => b,
+            Err(e) => {
+                last_err = format!("下载中断: {}", short_err(&e.to_string()));
+                continue;
+            }
+        };
+        if bytes.is_empty() {
+            last_err = "下载内容为空".to_string();
+            continue;
+        }
+        if info.asset_size > 0 && bytes.len() as u64 != info.asset_size {
+            last_err = format!("文件大小不一致（期望 {} 字节，实际 {} 字节）", info.asset_size, bytes.len());
+            continue;
+        }
+        if !info.sha256.is_empty() {
+            let got = sha256_bytes(&bytes);
+            if got != info.sha256 {
+                last_err = format!("SHA-256 校验失败（期望 {}…，实际 {}…）", &info.sha256[..16.min(info.sha256.len())], &got[..16]);
+                continue;
+            }
+        }
+        if let Err(e) = std::fs::write(&partial, &bytes) {
+            last_err = format!("写入更新包失败: {}", e);
+            continue;
+        }
+        let _ = std::fs::remove_file(&staging);
+        if let Err(e) = std::fs::rename(&partial, &staging) {
+            let _ = std::fs::remove_file(&partial);
+            last_err = format!("保存更新包失败: {}", e);
+            continue;
+        }
+        return ok_msg(
+            json!({
+                "version": info.version,
+                "size": bytes.len(),
+                "sha256": info.sha256,
+                "verified": !info.sha256.is_empty(),
+            }),
+            Some("更新包下载并校验完成"),
+        );
+    }
+    let _ = std::fs::remove_file(&partial);
+    server_error(format!("下载更新失败（已尝试直连与镜像）：{}", last_err))
+}
+
+// ==================== 接口：安装更新（用户确认后调用；不自动重启） ====================
+
+pub async fn install_update(State(_state): State<SharedState>) -> Response {
+    let exe = match std::env::current_exe() {
+        Ok(p) => p,
+        Err(e) => return server_error(format!("无法定位当前程序文件：{}", e)),
+    };
+    let dir = match exe.parent() {
+        Some(d) => d.to_path_buf(),
+        None => return server_error("无法定位程序所在目录"),
+    };
+    let staging = dir.join(STAGING_NAME);
+    if !staging.exists() {
+        return bad_request("未找到已下载的更新包，请先点击「检查更新」并下载");
+    }
+
+    // 安装前再次校验更新包完整性（对应缓存中的版本摘要）
+    let cached = cached_release();
+    if let Some(info) = &cached {
+        if info.sha256.is_empty() {
+            if info.asset_size > 0 {
+                let len = std::fs::metadata(&staging).map(|m| m.len()).unwrap_or(0);
+                if len != info.asset_size {
+                    let _ = std::fs::remove_file(&staging);
+                    return bad_request("更新包大小不正确，可能已损坏，请重新下载");
+                }
+            }
+        } else {
+            match sha256_file(&staging) {
+                Ok(h) if h == info.sha256 => {}
+                _ => {
+                    let _ = std::fs::remove_file(&staging);
+                    return bad_request("更新包校验失败，可能已损坏，请重新下载");
+                }
+            }
+        }
+    }
+
+    let backup = dir.join(BACKUP_NAME);
+    // 清理可能存在的旧备份（若被占用则忽略，后面 rename 覆盖也会失败并给出提示）
+    let _ = std::fs::remove_file(&backup);
+
+    // 1) 运行中的 exe 允许同目录改名：先改名为备份
+    if let Err(e) = std::fs::rename(&exe, &backup) {
+        return server_error(format!("无法替换程序文件（可能缺少写入权限，或程序位于只读目录）：{}", e));
+    }
+    // 2) 把已校验的新版本改名为正式文件名；失败则回滚
+    if let Err(e) = std::fs::rename(&staging, &exe) {
+        let _ = std::fs::rename(&backup, &exe);
+        return server_error(format!("替换程序文件失败，已恢复原版本：{}", e));
+    }
+
+    let new_ver = cached.map(|c| c.version).unwrap_or_default();
+    ok_msg(
+        json!({
+            "installedVersion": new_ver,
+            "backup": BACKUP_NAME,
+            "restartRequired": true,
+        }),
+        Some("新版本已安装，请手动关闭并重新打开软件后生效"),
+    )
+}
+
+/// 启动时清理上次升级遗留的旧版本备份（若存在且未被占用）
+pub fn cleanup_old_backup(exe_dir: &std::path::Path) {
+    let p = exe_dir.join(BACKUP_NAME);
+    if p.exists() {
+        let _ = std::fs::remove_file(p);
+    }
+}

@@ -95,6 +95,9 @@ fn app_router(state: Arc<state::AppState>) -> Router {
 async fn main() {
     let (port, no_open, data_dir_arg) = parse_args();
 
+    // 清理上次升级遗留的旧版本备份（ExamSystem.old.exe），失败不影响启动
+    api::update::cleanup_old_backup(&exe_dir());
+
     let data_dir = data_dir_arg.unwrap_or_else(|| {
         let dir = exe_dir().join("data");
         // 如果 exe 所在目录不可写，则退回到当前工作目录

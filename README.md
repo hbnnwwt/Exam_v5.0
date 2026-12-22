@@ -94,7 +94,8 @@ Exam_v5.0_rust/
 │       ├── editor.rs     # /api/questions*、/api/subjects*、/api/header-settings
 │       ├── upload.rs     # /api/upload/image、/api/image
 │       ├── ai.rs         # /api/ai/*
-│       └── export.rs     # /export-api/*
+│       ├── export.rs     # /export-api/*
+│       └── update.rs     # /api/system/*（版本信息、检查更新、下载校验、手动安装）
 ├── frontend/             # Vue 3 前端源码（与原项目一致，vite outDir 改为 ../dist）
 ├── dist/                 # 前端构建产物（构建时生成，编译期嵌入 exe）
 ├── docs/                 # 帮助文档（编译期嵌入 exe）
@@ -109,6 +110,17 @@ Exam_v5.0_rust/
 - 权利取得方式：原始取得 · 权利范围：全部权利 · 发证日期：2026-11-24
 
 界面页脚默认显示：`版权所有 © 2026 北京石油化工学院 | 研究生复试管理系统 V1.0 | 软著登记号：2026SR1230722`（可在「系统设置 → 页头页脚」中修改；旧数据库若仍为旧默认文案，启动时会自动迁移为新文案）。
+
+## 版本与升级
+
+界面入口：**系统设置 → 关于 → 版本与升级**（显示当前版本号与「离线可用」标记）。
+
+- **完全离线可用**：启动与全部核心功能不依赖任何在线服务；「检查更新」仅在你点击时访问 GitHub Releases（`https://api.github.com/repos/hbnnwwt/Exam_v5.0/releases`，直连优先，失败时经 `gh-proxy.com` / `ghproxy.net` 镜像兜底）。离线或更新源不可达时提示「检查不可用」及原因，不阻断使用。
+- **只手动升级**：不会在后台自动检查、自动下载、自动安装或强制重启。检查到新版本后，由你点击「下载并安装此更新」并在确认框中确认后才会执行。
+- **校验与回滚**：下载的 `ExamSystem.exe` 先核对文件大小与 SHA-256（取自 Release 资产的 `digest` 字段），写入临时文件 `ExamSystem.update.exe`；安装时先复核哈希，再把当前程序改名为 `ExamSystem.old.exe` 并换入新文件，换入失败会自动还原。新版本在你手动关闭并重新打开程序后生效，下次启动时自动清理 `ExamSystem.old.exe` 备份。升级失败或中断时当前版本保持可用。
+- **手动下载**：升级面板同时提供「前往 GitHub 手动下载」链接（国内网络也可用 `https://gh-proxy.com/https://github.com/hbnnwwt/Exam_v5.0/releases/...` 下载）。
+- **相关接口**：`GET /api/system/version`、`GET /api/system/check-update`、`POST /api/system/download-update`、`POST /api/system/install-update`。
+- **高级设置（环境变量）**：`EXAM_UPDATE_API` 覆盖更新源基址（如指向内网镜像或测试用的本地 mock），`EXAM_UPDATE_PROXIES` 以逗号分隔覆盖镜像列表（设为空字符串可禁用镜像）。
 
 ## 与原版的主要差异
 

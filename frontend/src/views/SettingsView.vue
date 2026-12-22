@@ -71,6 +71,22 @@
               <span class="system-label">AI 配置</span>
             </div>
           </div>
+
+          <!-- 关于 -->
+          <div class="system-section">
+            <h3>关于</h3>
+            <div
+              :class="['system-card', { active: activeSection === 'version' }]"
+              @click="selectedStep = -1; activeSection = 'version'; loadVersion()"
+            >
+              <svg class="system-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"/>
+                <line x1="12" y1="16" x2="12" y2="12"/>
+                <line x1="12" y1="8" x2="12.01" y2="8"/>
+              </svg>
+              <span class="system-label">版本与升级</span>
+            </div>
+          </div>
         </div>
 
         <!-- 右侧内容区：步骤设置 或 Logo设置 -->
@@ -201,6 +217,44 @@
               </div>
 
               <button @click="saveHeaderSettings" class="save-btn">保存设置</button>
+            </div>
+          </template>
+
+          <!-- 版本与升级 -->
+          <template v-if="activeSection === 'version'">
+            <h3>版本与升级</h3>
+            <div class="settings-editor version-panel">
+              <div class="version-current">
+                <span class="version-current-label">当前版本</span>
+                <span class="version-current-value">v{{ versionInfo.version || '—' }}</span>
+                <span class="version-badge">离线可用</span>
+              </div>
+              <p class="form-hint">考试、题库、导出等全部核心功能均在本机离线运行，不依赖网络或任何在线服务。版本检查仅在您点击下方按钮时联网一次；本软件不会在后台自动升级、自动安装或自动重启。</p>
+              <div class="version-actions">
+                <button class="save-btn version-btn" :disabled="checking" @click="checkUpdate">{{ checking ? '正在检查…' : '检查更新' }}</button>
+                <a v-if="updateInfo && updateInfo.htmlUrl" :href="updateInfo.htmlUrl" target="_blank" rel="noopener noreferrer" class="version-link">打开发布页面</a>
+              </div>
+
+              <div v-if="checkResult === 'unavailable'" class="version-msg version-msg-warn">
+                <strong>检查不可用：</strong>{{ checkError || '当前无法连接更新源（可能处于离线环境或网络受限），请稍后重试。这不影响软件任何功能的使用。' }}
+              </div>
+              <div v-else-if="checkResult === 'latest'" class="version-msg version-msg-ok">
+                当前已是最新版本（v{{ versionInfo.version }}），无需更新。
+              </div>
+              <div v-else-if="checkResult === 'update'" class="version-update-box">
+                <div class="update-title">发现新版本 <strong>v{{ updateInfo.latestVersion }}</strong>
+                  <span v-if="updateInfo.publishedAt" class="update-date">发布于 {{ (updateInfo.publishedAt || '').slice(0, 10) }}</span>
+                </div>
+                <div class="update-meta">安装包：{{ updateInfo.assetName || 'ExamSystem.exe' }}（{{ formatSize(updateInfo.assetSize) }}）<span v-if="updateInfo.sha256"> · SHA-256：<code>{{ updateInfo.sha256.slice(0, 12) }}…</code></span></div>
+                <pre class="update-notes">{{ updateInfo.releaseNotes || '（无更新说明）' }}</pre>
+                <div class="version-actions">
+                  <button class="save-btn version-btn" :disabled="working" @click="downloadAndInstall">{{ working ? phaseText : '下载并安装此更新' }}</button>
+                  <a v-if="updateInfo.htmlUrl" :href="updateInfo.htmlUrl" target="_blank" rel="noopener noreferrer" class="version-link">前往 GitHub 手动下载</a>
+                </div>
+                <p class="form-hint">点击后会先下载更新包并校验 SHA-256，校验通过才替换程序文件（旧版本会保留为 ExamSystem.old.exe 备份）。安装完成后不会自动重启，请您手动关闭并重新打开软件使新版本生效。</p>
+              </div>
+
+              <div v-if="jobMessage" :class="['version-msg', jobError ? 'version-msg-warn' : 'version-msg-ok']">{{ jobMessage }}</div>
             </div>
           </template>
         </div>
@@ -401,12 +455,128 @@ const formatTime = (seconds) => {
   return `${secs}秒`
 }
 
+// ===== 版本与升级（全部为用户手动触发；不自动升级、不自动重启） =====
+const versionInfo = reactive({ version: '', name: '', product: '' })
+const checking = ref(false)
+const checkResult = ref('') // '' | 'unavailable' | 'latest' | 'update'
+const checkError = ref('')
+const updateInfo = ref(null)
+const working = ref(false)
+const phaseText = ref('')
+const jobMessage = ref('')
+const jobError = ref(false)
+
+// 获取当前版本（纯本地接口，不联网）
+const loadVersion = async () => {
+  try {
+    const response = await api.get('/api/system/version')
+    if (response.success && response.data) {
+      versionInfo.version = response.data.version || ''
+      versionInfo.name = response.data.name || ''
+      versionInfo.product = response.data.product || ''
+    }
+  } catch (error) {
+    console.error('获取版本信息失败:', error)
+  }
+}
+
+const formatSize = (bytes) => {
+  if (!bytes) return '未知大小'
+  return (bytes / 1024 / 1024).toFixed(1) + ' MB'
+}
+
+const extractErr = (e, fallback) => {
+  if (e && e.response && e.response.data) {
+    const d = e.response.data
+    if (d.error) return d.error
+    if (d.message) return d.message
+  }
+  return (e && e.message) || fallback
+}
+
+// 手动检查更新：联网失败只提示“检查不可用”，不影响其他功能
+const checkUpdate = async () => {
+  checking.value = true
+  checkResult.value = ''
+  checkError.value = ''
+  jobMessage.value = ''
+  jobError.value = false
+  updateInfo.value = null
+  try {
+    const response = await api.get('/api/system/check-update', { timeout: 45000 })
+    if (response && response.success && response.data) {
+      if (!response.data.available) {
+        checkResult.value = 'unavailable'
+        checkError.value = response.data.reason || ''
+      } else if (response.data.hasUpdate) {
+        checkResult.value = 'update'
+        updateInfo.value = response.data
+      } else {
+        checkResult.value = 'latest'
+      }
+    } else {
+      checkResult.value = 'unavailable'
+      checkError.value = (response && response.error) || ''
+    }
+  } catch (error) {
+    console.error('检查更新失败:', error)
+    checkResult.value = 'unavailable'
+    checkError.value = extractErr(error, '')
+  } finally {
+    checking.value = false
+  }
+}
+
+// 用户确认后：下载 → 校验 → 替换程序文件（不自动重启）
+const downloadAndInstall = async () => {
+  const info = updateInfo.value
+  if (!info) return
+  const okConfirm = confirm(
+    `确认升级到 v${info.latestVersion}？\n\n` +
+    `将下载更新包（约 ${formatSize(info.assetSize)}），校验 SHA-256 通过后替换当前程序文件（旧版本备份为 ExamSystem.old.exe）。\n\n` +
+    `安装完成后不会自动重启，需要您手动关闭并重新打开软件才会生效。\n\n是否继续？`
+  )
+  if (!okConfirm) return
+
+  working.value = true
+  jobMessage.value = ''
+  jobError.value = false
+  phaseText.value = '正在下载更新…'
+  try {
+    const r1 = await api.post('/api/system/download-update', {}, { timeout: 300000 })
+    if (!r1 || !r1.success) {
+      jobError.value = true
+      jobMessage.value = '下载更新失败：' + ((r1 && r1.error) || '未知错误') + '（当前版本不受影响）'
+      return
+    }
+    phaseText.value = '正在安装更新…'
+    const r2 = await api.post('/api/system/install-update', {})
+    if (r2 && r2.success) {
+      jobError.value = false
+      jobMessage.value = `更新已安装：v${info.latestVersion}。请手动关闭本程序窗口后，重新打开 ExamSystem.exe 即可使用新版本（当前会话仍为旧版本在运行，一切功能正常）。`
+      toast.success('更新已就绪，请手动重新打开软件')
+    } else {
+      jobError.value = true
+      jobMessage.value = '安装更新失败：' + ((r2 && r2.error) || '未知错误') + '（当前版本仍可正常使用）'
+    }
+  } catch (error) {
+    console.error('更新失败:', error)
+    jobError.value = true
+    jobMessage.value = '更新失败：' + extractErr(error, '网络异常') + '（当前版本仍可正常使用）'
+  } finally {
+    working.value = false
+    phaseText.value = ''
+  }
+}
+
 onMounted(async () => {
   await loadStepSettings()
   // 加载完成后再初始化当前步骤的编辑数据
   selectStep(0)
   // 加载底部版权信息
   await loadFooterSettings()
+  // 读取当前版本号（本地接口）
+  await loadVersion()
 })
 
 // 加载底部版权信息
@@ -865,5 +1035,132 @@ const loadFooterSettings = async () => {
 
 .footer p {
   margin: 0;
+}
+
+/* ===== 版本与升级 ===== */
+.version-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.version-current {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+  background: var(--color-surface, #fff);
+  border: 1px solid var(--color-border-light, #e5e7eb);
+  border-radius: var(--radius-md, 8px);
+}
+
+.version-current-label {
+  color: var(--color-text-secondary, #64748b);
+  font-size: var(--font-size-sm, 14px);
+}
+
+.version-current-value {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--color-primary, #1e3a8a);
+  font-family: Consolas, Monaco, monospace;
+}
+
+.version-badge {
+  margin-left: auto;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: #166534;
+  background: #dcfce7;
+  border: 1px solid #bbf7d0;
+  white-space: nowrap;
+}
+
+.version-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.version-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.version-link {
+  color: var(--color-primary, #1e3a8a);
+  font-size: var(--font-size-sm, 14px);
+  text-decoration: underline;
+}
+
+.version-msg {
+  padding: 10px 14px;
+  border-radius: var(--radius-md, 8px);
+  font-size: var(--font-size-sm, 14px);
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.version-msg-warn {
+  background: #fef3c7;
+  border: 1px solid #fde68a;
+  color: #92400e;
+}
+
+.version-msg-ok {
+  background: #dcfce7;
+  border: 1px solid #bbf7d0;
+  color: #166534;
+}
+
+.version-update-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  border-radius: var(--radius-md, 8px);
+}
+
+.update-title {
+  font-size: 15px;
+  color: #1e3a8a;
+}
+
+.update-date {
+  margin-left: 10px;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.update-meta {
+  font-size: 12px;
+  color: #475569;
+}
+
+.update-meta code {
+  font-family: Consolas, Monaco, monospace;
+  background: #e2e8f0;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.update-notes {
+  margin: 0;
+  padding: 10px 12px;
+  max-height: 220px;
+  overflow: auto;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #334155;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: inherit;
 }
 </style>

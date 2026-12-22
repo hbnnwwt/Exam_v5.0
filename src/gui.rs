@@ -9,7 +9,8 @@
 //! - 检查更新 / 下载更新在后台线程执行，完成后通过窗口自定义消息 `WM_APP_EVENT` 把结果投递回 UI 线程，
 //!   不阻塞界面；更新只在用户点击并确认后下载与安装，绝不自动安装或自动重启。
 //! - 关闭主窗口（点 × 或 Alt+F4）默认最小化到右下角系统托盘，不退出程序；
-//!   右键托盘图标可选择「显示主窗口 / 退出软件」，真正退出只通过托盘菜单「退出软件」或主页「退出软件」按钮。
+//!   右键托盘图标可选择「显示主窗口 / 检查更新 / 退出软件」，真正退出只通过托盘菜单「退出软件」或主页「退出软件」按钮。
+//! - 窗口与托盘图标使用学校校徽（多尺寸 ICO 内嵌在程序中，离线可用）。
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -30,18 +31,18 @@ use windows_sys::Win32::UI::Shell::{
     NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRect, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, DispatchMessageW, GetCursorPos, GetDlgItem, GetMessageW, GetSystemMetrics,
-    GetWindowLongPtrW, GetWindowTextW, IsDialogMessageW, IsIconic, LoadCursorW, LoadIconW,
-    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
-    SendMessageW, SetForegroundWindow, SetProcessDPIAware, SetWindowLongPtrW, SetWindowTextW,
-    ShowWindow, TrackPopupMenu, TranslateMessage, BN_CLICKED, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
-    CREATESTRUCTW, ES_AUTOHSCROLL, ES_LEFT, ES_PASSWORD, GWLP_USERDATA, HICON, ICON_SMALL,
-    IDC_ARROW, IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, SW_HIDE, SW_RESTORE, SW_SHOW,
-    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CLOSE, WM_COMMAND,
-    WM_CONTEXTMENU, WM_CREATE, WM_CTLCOLORSTATIC, WM_DESTROY, WM_GETICON, WM_KEYDOWN, WM_LBUTTONUP,
-    WM_NULL, WM_RBUTTONUP, WM_SETFONT, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX,
-    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    AdjustWindowRect, AppendMenuW, CreateIconFromResourceEx, CreatePopupMenu, CreateWindowExW,
+    DefWindowProcW, DestroyMenu, DestroyWindow, DispatchMessageW, GetCursorPos, GetDlgItem,
+    GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW, IsDialogMessageW, IsIconic,
+    LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    RegisterWindowMessageW, SendMessageW, SetForegroundWindow, SetProcessDPIAware, SetWindowLongPtrW,
+    SetWindowTextW, ShowWindow, TrackPopupMenu, TranslateMessage, BN_CLICKED, BS_DEFPUSHBUTTON,
+    BS_PUSHBUTTON, CREATESTRUCTW, ES_AUTOHSCROLL, ES_LEFT, ES_PASSWORD, GWLP_USERDATA, HICON, ICON_BIG,
+    ICON_SMALL, IDC_ARROW, IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, SM_CXICON, SM_CXSMICON, SW_HIDE, SW_RESTORE, SW_SHOW, TPM_BOTTOMALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_CREATE,
+    WM_CTLCOLORSTATIC, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETFONT,
+    WM_SETICON, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+    WS_TABSTOP, WS_VISIBLE,
 };
 use windows_sys::Win32::System::Console::AttachConsole;
 
@@ -80,7 +81,11 @@ const WM_TRAYICON: u32 = 0x8000 + 2;
 const TRAY_UID: u32 = 1;
 /// 托盘右键菜单命令
 const ID_TRAY_SHOW: i32 = 5001;
-const ID_TRAY_EXIT: i32 = 5002;
+const ID_TRAY_CHECK: i32 = 5002;
+const ID_TRAY_EXIT: i32 = 5003;
+
+/// 学校校徽图标（多尺寸 ICO：16/20/24/32/40/48/64/128/256，内嵌在程序中，离线可用）
+const SCHOOL_LOGO_ICO: &[u8] = include_bytes!("../assets/school_logo.ico");
 
 const COLOR_BTNFACE: i32 = 15; // Win32 系统色：对话框背景
 
@@ -259,8 +264,10 @@ struct GuiState {
     update_err: Option<String>,
     /// 托盘图标是否已添加到右下角通知区域
     tray_added: bool,
-    /// 托盘图标句柄
+    /// 托盘 / 窗口小图标句柄（学校校徽）
     tray_icon: HICON,
+    /// 窗口大图标句柄（学校校徽）
+    big_icon: HICON,
     /// Explorer 重启后广播的 "TaskbarCreated" 消息号（用于重建托盘图标）
     taskbar_created_msg: u32,
     /// 本次运行是否已显示过「最小化到托盘」气泡提示
@@ -1015,6 +1022,21 @@ unsafe fn maybe_auto_check(st: *mut GuiState) {
     start_check(st, true);
 }
 
+/// 打开更新页并立即发起一次手动检查更新（主页「检查更新」按钮与托盘菜单「检查更新」共用）
+unsafe fn open_update_page_and_check(st: *mut GuiState) {
+    let hwnd = (*st).ui.hwnd;
+    apply_page(st, Page::Update);
+    // 明确的用户操作：只要当前空闲就重新检查一次
+    if !(*st).installed && !(*st).checking && !(*st).installing {
+        start_check(st, false);
+    }
+    if (*st).checking || (*st).installing {
+        focus_ctrl(hwnd, ID_UPD_BACK);
+    } else {
+        focus_ctrl(hwnd, ID_UPD_CHECK);
+    }
+}
+
 /// 用户点击「下载并安装此更新」：弹出确认框 → 确认后在后台线程下载、校验并安装
 unsafe fn on_install_click(st: *mut GuiState) {
     if (*st).checking || (*st).installing || (*st).installed {
@@ -1201,18 +1223,7 @@ unsafe fn on_command(st: *mut GuiState, id: i32) {
             apply_page(st, Page::Home);
             focus_ctrl(hwnd, ID_HOME_OPEN);
         }
-        ID_HOME_UPDATE => {
-            apply_page(st, Page::Update);
-            // 主页的「检查更新」是明确的用户操作：只要当前空闲就重新检查一次
-            if !(*st).installed && !(*st).checking && !(*st).installing {
-                start_check(st, false);
-            }
-            if (*st).checking || (*st).installing {
-                focus_ctrl(hwnd, ID_UPD_BACK);
-            } else {
-                focus_ctrl(hwnd, ID_UPD_CHECK);
-            }
-        }
+        ID_HOME_UPDATE => open_update_page_and_check(st),
         ID_UPD_CHECK => {
             start_check(st, false);
             if (*st).checking {
@@ -1240,6 +1251,49 @@ unsafe fn on_command(st: *mut GuiState, id: i32) {
 }
 
 // ==================== 系统托盘（关闭主窗口时最小化到右下角） ====================
+
+/// 从内嵌的多尺寸 ICO 数据中挑选最接近目标尺寸的一档，创建 HICON（失败返回空指针）
+unsafe fn make_icon_from_ico(target: i32) -> HICON {
+    let data = SCHOOL_LOGO_ICO;
+    if data.len() < 6 {
+        return std::ptr::null_mut();
+    }
+    let count = u16::from_le_bytes([data[4], data[5]]) as usize;
+    let mut best: Option<(usize, i32, u32)> = None;
+    for i in 0..count {
+        let e = 6 + i * 16;
+        if e + 16 > data.len() {
+            break;
+        }
+        let w = if data[e] == 0 { 256 } else { data[e] as i32 };
+        let h = if data[e + 1] == 0 { 256 } else { data[e + 1] as i32 };
+        let size = w.min(h);
+        let bytes = u32::from_le_bytes([data[e + 8], data[e + 9], data[e + 10], data[e + 11]]);
+        let off = u32::from_le_bytes([data[e + 12], data[e + 13], data[e + 14], data[e + 15]]) as usize;
+        if off + bytes as usize > data.len() {
+            continue;
+        }
+        let better = match best {
+            None => true,
+            Some((_, bs, _)) => (size - target).abs() < (bs - target).abs(),
+        };
+        if better {
+            best = Some((off, size, bytes));
+        }
+    }
+    let Some((off, size, bytes)) = best else {
+        return std::ptr::null_mut();
+    };
+    CreateIconFromResourceEx(
+        data.as_ptr().add(off),
+        bytes,
+        1, // fIcon = TRUE
+        0x0003_0000,
+        size,
+        size,
+        0, // LR_DEFAULTCOLOR
+    )
+}
 
 /// 填充托盘图标的基本数据（图标、回调消息、提示文字）
 unsafe fn fill_tray_data(st: *mut GuiState) -> NOTIFYICONDATAW {
@@ -1314,7 +1368,7 @@ unsafe fn exit_app(st: *mut GuiState) {
     DestroyWindow((*st).ui.hwnd);
 }
 
-/// 右键托盘图标弹出的菜单：「显示主窗口 / 退出软件」
+/// 右键托盘图标弹出的菜单：「显示主窗口 / 检查更新 / 退出软件」
 unsafe fn show_tray_menu(st: *mut GuiState) {
     let hwnd = (*st).ui.hwnd;
     let hmenu = CreatePopupMenu();
@@ -1322,8 +1376,10 @@ unsafe fn show_tray_menu(st: *mut GuiState) {
         return;
     }
     let show_txt = wide("显示主窗口");
+    let check_txt = wide("检查更新");
     let exit_txt = wide("退出软件");
     AppendMenuW(hmenu, MF_STRING, ID_TRAY_SHOW as usize, show_txt.as_ptr());
+    AppendMenuW(hmenu, MF_STRING, ID_TRAY_CHECK as usize, check_txt.as_ptr());
     AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
     AppendMenuW(hmenu, MF_STRING, ID_TRAY_EXIT as usize, exit_txt.as_ptr());
 
@@ -1345,6 +1401,11 @@ unsafe fn show_tray_menu(st: *mut GuiState) {
 
     match cmd {
         ID_TRAY_SHOW => restore_from_tray(st),
+        ID_TRAY_CHECK => {
+            // 托盘菜单「检查更新」：恢复主窗口，切到更新页并立即检查一次
+            restore_from_tray(st);
+            open_update_page_and_check(st);
+        }
         ID_TRAY_EXIT => exit_app(st),
         _ => {}
     }
@@ -1522,7 +1583,8 @@ pub fn run(base_port: u16, data_dir_arg: Option<PathBuf>) {
             outcome: None,
             update_err: None,
             tray_added: false,
-            tray_icon: LoadIconW(hinst, IDI_APPLICATION),
+            tray_icon: std::ptr::null_mut(),
+            big_icon: std::ptr::null_mut(),
             taskbar_created_msg,
             tray_tip_shown: false,
         });
@@ -1580,13 +1642,30 @@ pub fn run(base_port: u16, data_dir_arg: Option<PathBuf>) {
             std::process::exit(1);
         }
 
-        ShowWindow(hwnd, SW_SHOW);
-        SetForegroundWindow(hwnd);
-        // 在右下角通知区域添加托盘图标（关闭主窗口默认最小化到这里）
-        let small_icon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL as usize, 0) as HICON;
+        // 窗口与右下角托盘图标使用学校校徽（从内嵌 ICO 按当前系统图标尺寸创建，离线可用）
+        let small_px = match GetSystemMetrics(SM_CXSMICON) {
+            0 => 16,
+            v => v,
+        };
+        let big_px = match GetSystemMetrics(SM_CXICON) {
+            0 => 32,
+            v => v,
+        };
+        let mut small_icon = make_icon_from_ico(small_px);
+        if small_icon.is_null() {
+            small_icon = LoadIconW(hinst, IDI_APPLICATION);
+        }
         if !small_icon.is_null() {
             (*st).tray_icon = small_icon;
+            SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small_icon as isize);
         }
+        let big_icon = make_icon_from_ico(big_px);
+        if !big_icon.is_null() {
+            (*st).big_icon = big_icon;
+            SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, big_icon as isize);
+        }
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
         tray_add(st);
         if let Some(err) = startup_err {
             set_feedback(st, ID_LOGIN_ERR, &err, false);

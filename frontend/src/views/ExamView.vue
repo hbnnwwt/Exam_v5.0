@@ -49,6 +49,10 @@
         <div v-if="!examStore.currentStudent" class="student-input-area">
           <h2>{{ settings.title || '研究生复试面试' }}</h2>
           <p class="subtitle">点击下方按钮开始考试，系统将自动分配考生编号</p>
+          <p v-if="questionBankEmpty" class="first-use-hint">
+            题库还是空的？
+            <button type="button" class="guide-link" @click="openBeginnerGuide">查看新手指引</button>
+          </p>
           <button @click="startExam" :disabled="isProcessing" class="load-btn">开始考试</button>
         </div>
 
@@ -120,17 +124,71 @@
     <footer class="footer">
       <p>{{ settings.footerCopyright || '版权所有 © 2026 北京石油化工学院 | 研究生复试管理系统 V1.0 | 软著登记号：2026SR1230722' }}</p>
     </footer>
+
+    <!-- 首次使用新手指引（题库为空时自动弹出） -->
+    <Transition name="guide-fade">
+      <div v-if="showBeginnerGuide" class="guide-overlay" @click.self="closeBeginnerGuide">
+        <section class="guide-modal" role="dialog" aria-modal="true" aria-labelledby="beginner-guide-title">
+          <button type="button" class="guide-close" aria-label="关闭新手指引" @click="closeBeginnerGuide">×</button>
+          <div class="guide-hero">
+            <span class="guide-eyebrow">首次使用 · 新手指引</span>
+            <h2 id="beginner-guide-title">欢迎使用研究生复试管理系统</h2>
+            <p>当前题库还是空的。按下面 4 步完成准备，就可以开始第一场面试了。</p>
+          </div>
+          <div class="guide-body">
+            <ol class="guide-steps">
+              <li class="guide-step">
+                <span class="guide-step-num">01</span>
+                <div>
+                  <h3>准备题库 <span class="guide-tag">推荐先完成</span></h3>
+                  <p>进入「题库管理」手动添加翻译题 / 专业题，或使用「批量导入」「AI 批量添加」快速建立题库，并按科目管理专业题。</p>
+                </div>
+              </li>
+              <li class="guide-step">
+                <span class="guide-step-num">02</span>
+                <div>
+                  <h3>检查面试流程 <span class="guide-tag optional">可选</span></h3>
+                  <p>在「设置」中确认面试步骤、各步骤倒计时、页头标题与 Logo；系统已提供默认流程，可直接使用。</p>
+                </div>
+              </li>
+              <li class="guide-step">
+                <span class="guide-step-num">03</span>
+                <div>
+                  <h3>开始面试</h3>
+                  <p>回到首页点击「开始考试」，系统会自动分配考生编号；在抽题步骤抽取题目并计时。</p>
+                </div>
+              </li>
+              <li class="guide-step">
+                <span class="guide-step-num">04</span>
+                <div>
+                  <h3>导出面试结果</h3>
+                  <p>面试结束后前往「导出」，查看考生统计并导出 CSV、HTML 或 PDF 报告。</p>
+                </div>
+              </li>
+            </ol>
+            <p class="guide-tip">添加题目后本指引会自动消失；之后仍可在首页点击「新手指引」再次查看。</p>
+            <div class="guide-actions">
+              <button type="button" class="guide-btn guide-btn-primary" @click="goToQuestionBank">去题库管理</button>
+              <button type="button" class="guide-btn guide-btn-secondary" @click="goToHelp">查看完整帮助</button>
+              <button type="button" class="guide-btn guide-btn-ghost" @click="closeBeginnerGuide">先浏览一下</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </Transition>
   </div>
 </template>
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { useExamStore } from '@/stores/exam'
 import { useToastStore } from '@/stores/toast'
 import api from '@/api'
 import Timer from '@/components/Timer.vue'
 import StepContent from '@/components/StepContent.vue'
 
+const router = useRouter()
 const examStore = useExamStore()
 const toast = useToastStore()
 
@@ -147,6 +205,49 @@ const settings = ref({
   collegeLogo: null,
   footerCopyright: ''
 })
+
+// 新手指引：题库为空（翻译题与专业题均为 0）时视为首次使用
+const GUIDE_DISMISS_KEY = 'exam_beginner_guide_dismissed_v1'
+const questionBankEmpty = ref(false)
+const showBeginnerGuide = ref(false)
+
+const loadQuestionBankState = async () => {
+  try {
+    const response = await api.get('/exam-api/stats/overview')
+    const questions = response?.data?.questions || {}
+    const total = Number(questions?.professional?.total || 0) + Number(questions?.translation?.total || 0)
+    questionBankEmpty.value = total === 0
+    if (!questionBankEmpty.value) {
+      showBeginnerGuide.value = false
+      try { sessionStorage.removeItem(GUIDE_DISMISS_KEY) } catch (e) { /* ignore */ }
+      return
+    }
+    let dismissed = false
+    try { dismissed = sessionStorage.getItem(GUIDE_DISMISS_KEY) === '1' } catch (e) { /* ignore */ }
+    if (!dismissed) showBeginnerGuide.value = true
+  } catch (error) {
+    console.error('检查题库状态失败:', error)
+  }
+}
+
+const openBeginnerGuide = () => {
+  showBeginnerGuide.value = true
+}
+
+const closeBeginnerGuide = () => {
+  showBeginnerGuide.value = false
+  try { sessionStorage.setItem(GUIDE_DISMISS_KEY, '1') } catch (e) { /* ignore */ }
+}
+
+const goToQuestionBank = () => {
+  showBeginnerGuide.value = false
+  router.push('/editor')
+}
+
+const goToHelp = () => {
+  showBeginnerGuide.value = false
+  router.push('/help')
+}
 
 // 步骤列表 - 从 store 的 stepInfos 加载
 const steps = computed(() => {
@@ -316,6 +417,15 @@ const handleKeydown = (e) => {
   // 忽略输入框中的按键
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return
 
+  // 新手指引打开时，仅处理 Esc 关闭，避免误触发考试快捷键
+  if (showBeginnerGuide.value) {
+    if (e.code === 'Escape') {
+      e.preventDefault()
+      closeBeginnerGuide()
+    }
+    return
+  }
+
   // Space: 开始考试
   if (e.code === 'Space' && !examStore.currentStudent) {
     e.preventDefault()
@@ -385,11 +495,14 @@ onMounted(() => {
   loadSettings()
   examStore.loadStepSettings()
   restoreExamProgress()
+  loadQuestionBankState()
   window.addEventListener('keydown', handleKeydown)
+  window.addEventListener('focus', loadQuestionBankState)
 })
 
 onUnmounted(() => {
   window.removeEventListener('keydown', handleKeydown)
+  window.removeEventListener('focus', loadQuestionBankState)
 })
 </script>
 
@@ -1183,5 +1296,308 @@ onUnmounted(() => {
   border-top: 1px solid #e5e7eb;
   color: #6b7280;
   font-size: 14px;
+}
+
+/* ===== 首次使用新手指引 ===== */
+.first-use-hint {
+  margin: -8px 0 18px;
+  font-size: 14px;
+  color: #64748b;
+}
+
+.guide-link {
+  border: none;
+  background: none;
+  padding: 0 2px;
+  color: #b45309;
+  font-size: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.guide-link:hover {
+  color: #92400e;
+}
+
+.guide-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(15, 23, 42, 0.58);
+  backdrop-filter: blur(3px);
+}
+
+.guide-modal {
+  position: relative;
+  width: min(720px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  background: #fff;
+  border-radius: 18px;
+  box-shadow: 0 24px 70px rgba(15, 23, 42, 0.32);
+  animation: guidePop 0.24s ease-out;
+}
+
+@keyframes guidePop {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.guide-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  z-index: 2;
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.14);
+  color: #fff;
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.2s;
+}
+
+.guide-close:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+.guide-hero {
+  position: relative;
+  padding: 28px 32px 24px;
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 65%, #334155 100%);
+  color: #fff;
+  border-radius: 18px 18px 0 0;
+  overflow: hidden;
+}
+
+.guide-hero::after {
+  content: '';
+  position: absolute;
+  right: -40px;
+  top: -50px;
+  width: 180px;
+  height: 180px;
+  border-radius: 50%;
+  background: rgba(217, 119, 6, 0.18);
+  pointer-events: none;
+}
+
+.guide-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.22);
+  color: #fcd34d;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+}
+
+.guide-hero h2 {
+  position: relative;
+  z-index: 1;
+  margin: 14px 0 8px;
+  font-size: 24px;
+  font-family: var(--font-serif, "Noto Serif SC", serif);
+}
+
+.guide-hero p {
+  position: relative;
+  z-index: 1;
+  margin: 0;
+  color: #cbd5e1;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.guide-body {
+  padding: 24px 32px 26px;
+}
+
+.guide-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.guide-step {
+  display: flex;
+  gap: 12px;
+  padding: 15px 16px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+}
+
+.guide-step-num {
+  flex: 0 0 30px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  background: #0f172a;
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.guide-step h3 {
+  margin: 2px 0 6px;
+  font-size: 15px;
+  color: #0f172a;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.guide-tag {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.guide-tag.optional {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.guide-step p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #64748b;
+}
+
+.guide-tip {
+  margin: 16px 0 0;
+  padding: 10px 14px;
+  border-radius: 9px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  color: #92400e;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.guide-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 20px;
+  flex-wrap: wrap;
+}
+
+.guide-btn {
+  padding: 11px 22px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.2s;
+}
+
+.guide-btn-primary {
+  background: #0f172a;
+  color: #fff;
+}
+
+.guide-btn-primary:hover {
+  background: #1e293b;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 14px rgba(15, 23, 42, 0.2);
+}
+
+.guide-btn-secondary {
+  background: #fff;
+  color: #0f172a;
+  border-color: #cbd5e1;
+}
+
+.guide-btn-secondary:hover {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.guide-btn-ghost {
+  margin-left: auto;
+  padding: 11px 12px;
+  background: transparent;
+  color: #64748b;
+}
+
+.guide-btn-ghost:hover {
+  color: #0f172a;
+  background: #f1f5f9;
+}
+
+.guide-fade-enter-active,
+.guide-fade-leave-active {
+  transition: opacity 0.2s ease;
+}
+
+.guide-fade-enter-from,
+.guide-fade-leave-to {
+  opacity: 0;
+}
+
+@media (max-width: 640px) {
+  .guide-overlay {
+    padding: 12px;
+  }
+
+  .guide-modal {
+    max-height: calc(100vh - 24px);
+    border-radius: 14px;
+  }
+
+  .guide-hero {
+    padding: 22px 20px 18px;
+    border-radius: 14px 14px 0 0;
+  }
+
+  .guide-hero h2 {
+    font-size: 20px;
+  }
+
+  .guide-body {
+    padding: 18px 20px 20px;
+  }
+
+  .guide-steps {
+    grid-template-columns: 1fr;
+  }
+
+  .guide-btn-ghost {
+    margin-left: 0;
+  }
 }
 </style>

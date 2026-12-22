@@ -8,12 +8,14 @@
 //! - 登录成功后才会在后台线程启动本地 Web 服务（见 `server::spawn_background`）。
 //! - 检查更新 / 下载更新在后台线程执行，完成后通过窗口自定义消息 `WM_APP_EVENT` 把结果投递回 UI 线程，
 //!   不阻塞界面；更新只在用户点击并确认后下载与安装，绝不自动安装或自动重启。
+//! - 关闭主窗口（点 × 或 Alt+F4）默认最小化到右下角系统托盘，不退出程序；
+//!   右键托盘图标可选择「显示主窗口 / 退出软件」，真正退出只通过托盘菜单「退出软件」或主页「退出软件」按钮。
 
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::path::PathBuf;
 
-use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
     CreateFontW, GetDC, GetDeviceCaps, GetStockObject, ReleaseDC, SetBkMode, SetTextColor, HBRUSH,
     HFONT, HGDIOBJ, CLEARTYPE_QUALITY, DEFAULT_CHARSET, LOGPIXELSX, NULL_BRUSH,
@@ -23,15 +25,23 @@ use windows_sys::Win32::UI::Controls::{
     InitCommonControlsEx, EM_SETSEL, EM_SETMARGINS, ICC_STANDARD_CLASSES, INITCOMMONCONTROLSEX,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus, VK_ESCAPE};
+use windows_sys::Win32::UI::Shell::{
+    Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AdjustWindowRect, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetDlgItem, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextW, IsDialogMessageW,
-    LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, SendMessageW,
-    SetForegroundWindow, SetProcessDPIAware, SetWindowLongPtrW, SetWindowTextW, ShowWindow,
-    TranslateMessage, BN_CLICKED, BS_DEFPUSHBUTTON, BS_PUSHBUTTON, CREATESTRUCTW, ES_AUTOHSCROLL,
-    ES_LEFT, ES_PASSWORD, GWLP_USERDATA, IDC_ARROW, IDI_APPLICATION, MSG, SW_HIDE, SW_SHOW,
-    WM_COMMAND, WM_CREATE, WM_CTLCOLORSTATIC, WM_DESTROY, WM_KEYDOWN, WM_SETFONT, WNDCLASSEXW,
-    WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    AdjustWindowRect, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, DispatchMessageW, GetCursorPos, GetDlgItem, GetMessageW, GetSystemMetrics,
+    GetWindowLongPtrW, GetWindowTextW, IsDialogMessageW, IsIconic, LoadCursorW, LoadIconW,
+    MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassExW, RegisterWindowMessageW,
+    SendMessageW, SetForegroundWindow, SetProcessDPIAware, SetWindowLongPtrW, SetWindowTextW,
+    ShowWindow, TrackPopupMenu, TranslateMessage, BN_CLICKED, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
+    CREATESTRUCTW, ES_AUTOHSCROLL, ES_LEFT, ES_PASSWORD, GWLP_USERDATA, HICON, ICON_SMALL,
+    IDC_ARROW, IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, SW_HIDE, SW_RESTORE, SW_SHOW,
+    TPM_BOTTOMALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_CLOSE, WM_COMMAND,
+    WM_CONTEXTMENU, WM_CREATE, WM_CTLCOLORSTATIC, WM_DESTROY, WM_GETICON, WM_KEYDOWN, WM_LBUTTONUP,
+    WM_NULL, WM_RBUTTONUP, WM_SETFONT, WNDCLASSEXW, WS_CAPTION, WS_CHILD, WS_MINIMIZEBOX,
+    WS_OVERLAPPED, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 use windows_sys::Win32::System::Console::AttachConsole;
 
@@ -64,6 +74,13 @@ const WS_VSCROLL_U: u32 = 0x0020_0000;
 
 /// 后台线程 → UI 线程的自定义消息（lParam 为 `Box<UiEvent>` 指针）
 const WM_APP_EVENT: u32 = 0x8000 + 1;
+/// 系统托盘图标回调消息（lParam 低字为鼠标消息，如 WM_RBUTTONUP / WM_LBUTTONUP）
+const WM_TRAYICON: u32 = 0x8000 + 2;
+/// 托盘图标 ID
+const TRAY_UID: u32 = 1;
+/// 托盘右键菜单命令
+const ID_TRAY_SHOW: i32 = 5001;
+const ID_TRAY_EXIT: i32 = 5002;
 
 const COLOR_BTNFACE: i32 = 15; // Win32 系统色：对话框背景
 
@@ -240,6 +257,14 @@ struct GuiState {
     outcome: Option<CheckOutcome>,
     /// 最近一次下载/安装更新的失败原因（成功后清空）
     update_err: Option<String>,
+    /// 托盘图标是否已添加到右下角通知区域
+    tray_added: bool,
+    /// 托盘图标句柄
+    tray_icon: HICON,
+    /// Explorer 重启后广播的 "TaskbarCreated" 消息号（用于重建托盘图标）
+    taskbar_created_msg: u32,
+    /// 本次运行是否已显示过「最小化到托盘」气泡提示
+    tray_tip_shown: bool,
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -1175,7 +1200,7 @@ unsafe fn on_command(st: *mut GuiState, id: i32) {
             focus_select(hwnd, ID_PWD_OLD);
         }
         ID_HOME_EXIT => {
-            DestroyWindow(hwnd);
+            exit_app(st);
         }
         ID_PWD_SAVE => on_change_pwd(st),
         ID_PWD_BACK => {
@@ -1221,9 +1246,129 @@ unsafe fn on_command(st: *mut GuiState, id: i32) {
     }
 }
 
+// ==================== 系统托盘（关闭主窗口时最小化到右下角） ====================
+
+/// 填充托盘图标的基本数据（图标、回调消息、提示文字）
+unsafe fn fill_tray_data(st: *mut GuiState) -> NOTIFYICONDATAW {
+    let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+    nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+    nid.hWnd = (*st).ui.hwnd;
+    nid.uID = TRAY_UID;
+    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    nid.uCallbackMessage = WM_TRAYICON;
+    nid.hIcon = (*st).tray_icon;
+    let tip: Vec<u16> = "研究生复试管理系统".encode_utf16().take(127).collect();
+    nid.szTip[..tip.len()].copy_from_slice(&tip);
+    nid
+}
+
+/// 在右下角通知区域添加托盘图标（若已存在则先移除再添加，用于 Explorer 重启后重建）
+unsafe fn tray_add(st: *mut GuiState) {
+    let nid = fill_tray_data(st);
+    if Shell_NotifyIconW(NIM_ADD, &nid) != 0 {
+        (*st).tray_added = true;
+    }
+}
+
+/// 移除托盘图标（退出程序时调用，避免留下「幽灵图标」）
+unsafe fn tray_remove(st: *mut GuiState) {
+    if (*st).tray_added {
+        let nid = fill_tray_data(st);
+        let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+        (*st).tray_added = false;
+    }
+}
+
+/// 首次最小化到托盘时弹一个气泡提示，告诉用户程序仍在右下角后台运行、如何退出
+unsafe fn tray_show_minimize_balloon(st: *mut GuiState) {
+    if (*st).tray_tip_shown || !(*st).tray_added {
+        return;
+    }
+    (*st).tray_tip_shown = true;
+    let mut nid = fill_tray_data(st);
+    nid.uFlags |= NIF_INFO;
+    let title: Vec<u16> = "研究生复试管理系统".encode_utf16().take(63).collect();
+    let info: Vec<u16> = "软件已最小化到右下角托盘，仍在后台运行。右键托盘图标可选择「退出软件」。"
+        .encode_utf16()
+        .take(255)
+        .collect();
+    nid.szInfoTitle[..title.len()].copy_from_slice(&title);
+    nid.szInfo[..info.len()].copy_from_slice(&info);
+    nid.dwInfoFlags = NIIF_INFO;
+    let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+}
+
+/// 把主窗口最小化到右下角托盘（隐藏主窗口，不退出程序；本地服务保持运行）
+unsafe fn minimize_to_tray(st: *mut GuiState) {
+    let hwnd = (*st).ui.hwnd;
+    ShowWindow(hwnd, SW_HIDE);
+    tray_show_minimize_balloon(st);
+}
+
+/// 从托盘恢复显示主窗口
+unsafe fn restore_from_tray(st: *mut GuiState) {
+    let hwnd = (*st).ui.hwnd;
+    ShowWindow(hwnd, SW_SHOW);
+    if IsIconic(hwnd) != 0 {
+        ShowWindow(hwnd, SW_RESTORE);
+    }
+    SetForegroundWindow(hwnd);
+}
+
+/// 真正退出程序：移除托盘图标并销毁主窗口（随后消息循环结束、进程退出）
+unsafe fn exit_app(st: *mut GuiState) {
+    tray_remove(st);
+    DestroyWindow((*st).ui.hwnd);
+}
+
+/// 右键托盘图标弹出的菜单：「显示主窗口 / 退出软件」
+unsafe fn show_tray_menu(st: *mut GuiState) {
+    let hwnd = (*st).ui.hwnd;
+    let hmenu = CreatePopupMenu();
+    if hmenu.is_null() {
+        return;
+    }
+    let show_txt = wide("显示主窗口");
+    let exit_txt = wide("退出软件");
+    AppendMenuW(hmenu, MF_STRING, ID_TRAY_SHOW as usize, show_txt.as_ptr());
+    AppendMenuW(hmenu, MF_SEPARATOR, 0, std::ptr::null());
+    AppendMenuW(hmenu, MF_STRING, ID_TRAY_EXIT as usize, exit_txt.as_ptr());
+
+    let mut pt = POINT { x: 0, y: 0 };
+    let _ = GetCursorPos(&mut pt);
+    // 托盘菜单的经典要求：先让主窗口成为前台窗口，否则点击菜单外部时菜单不会自动消失
+    SetForegroundWindow(hwnd);
+    let cmd = TrackPopupMenu(
+        hmenu,
+        TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN,
+        pt.x,
+        pt.y,
+        0,
+        hwnd,
+        std::ptr::null(),
+    );
+    let _ = DestroyMenu(hmenu);
+    let _ = PostMessageW(hwnd, WM_NULL, 0, 0);
+
+    match cmd {
+        ID_TRAY_SHOW => restore_from_tray(st),
+        ID_TRAY_EXIT => exit_app(st),
+        _ => {}
+    }
+}
+
 // ==================== 窗口过程与消息循环 ====================
 
 unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Explorer 重启后会广播 TaskbarCreated：重新添加托盘图标（消息号运行时注册，故先于 match 判断）
+    {
+        let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut GuiState;
+        if !ptr.is_null() && msg != 0 && msg == (*ptr).taskbar_created_msg {
+            (*ptr).tray_added = false;
+            tray_add(ptr);
+            return 0;
+        }
+    }
     match msg {
         WM_CREATE => {
             let cs = lparam as *const CREATESTRUCTW;
@@ -1262,7 +1407,36 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             DefWindowProcW(hwnd, msg, wparam, lparam)
         }
+        WM_CLOSE => {
+            // 关闭主窗口（点 × 或 Alt+F4）默认最小化到右下角托盘，不退出程序。
+            // 真正退出请右键托盘图标选择「退出软件」，或点击主页的「退出软件」按钮。
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut GuiState;
+            if !ptr.is_null() {
+                minimize_to_tray(ptr);
+                0
+            } else {
+                DefWindowProcW(hwnd, msg, wparam, lparam)
+            }
+        }
+        WM_TRAYICON => {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut GuiState;
+            if !ptr.is_null() {
+                let mouse_msg = (lparam & 0xFFFF) as u32;
+                match mouse_msg {
+                    // 右键托盘图标：弹出菜单（显示主窗口 / 退出软件）
+                    WM_RBUTTONUP | WM_CONTEXTMENU => show_tray_menu(ptr),
+                    // 左键单击托盘图标：恢复并显示主窗口
+                    WM_LBUTTONUP => restore_from_tray(ptr),
+                    _ => {}
+                }
+            }
+            0
+        }
         WM_DESTROY => {
+            let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut GuiState;
+            if !ptr.is_null() {
+                tray_remove(ptr);
+            }
             PostQuitMessage(0);
             0
         }
@@ -1325,6 +1499,8 @@ pub fn run(base_port: u16, data_dir_arg: Option<PathBuf>) {
         let scale = if dpi > 0.0 { dpi / 96.0 } else { 1.0 };
 
         let hinst = GetModuleHandleW(std::ptr::null());
+        // Explorer 重启后会广播 TaskbarCreated 消息（消息号运行时注册）
+        let taskbar_created_msg = RegisterWindowMessageW(wide("TaskbarCreated").as_ptr());
 
         let state = Box::new(GuiState {
             ui: Ui {
@@ -1352,6 +1528,10 @@ pub fn run(base_port: u16, data_dir_arg: Option<PathBuf>) {
             installed: false,
             outcome: None,
             update_err: None,
+            tray_added: false,
+            tray_icon: LoadIconW(hinst, IDI_APPLICATION),
+            taskbar_created_msg,
+            tray_tip_shown: false,
         });
         let st = Box::into_raw(state);
 
@@ -1409,6 +1589,12 @@ pub fn run(base_port: u16, data_dir_arg: Option<PathBuf>) {
 
         ShowWindow(hwnd, SW_SHOW);
         SetForegroundWindow(hwnd);
+        // 在右下角通知区域添加托盘图标（关闭主窗口默认最小化到这里）
+        let small_icon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL as usize, 0) as HICON;
+        if !small_icon.is_null() {
+            (*st).tray_icon = small_icon;
+        }
+        tray_add(st);
         if let Some(err) = startup_err {
             set_feedback(st, ID_LOGIN_ERR, &err, false);
         }
